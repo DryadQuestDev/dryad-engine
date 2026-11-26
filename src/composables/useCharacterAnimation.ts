@@ -1,4 +1,4 @@
-import { ref, computed, onBeforeUnmount, type Ref } from 'vue';
+import { ref, computed, watch, onBeforeUnmount, type Ref } from 'vue';
 import gsap from 'gsap';
 import { Global } from '../global/global';
 import { PowerGlitch } from 'powerglitch';
@@ -33,8 +33,11 @@ export interface CharacterAnimationControls {
   playEnter: () => void;
   playExit: () => void;
   resetToVisible: () => void;
-  playMove: (from: { x?: number; y?: number; scale?: number }, to: { x?: number; y?: number; scale?: number }) => void;
-  startIdle: () => void;
+  playMove: (from: { x?: number; y?: number; scale?: number }, to: { x?: number; y?: number; scale?: number }, style?: string) => void;
+  /** `fromRest` starts the loop at its rest pose instead of a random point of its cycle — for an actor already on screen. */
+  startIdle: (opts?: { fromRest?: boolean }) => void;
+  /** Whether the idle loop can play during this enter/exit transition instead of waiting for it. */
+  idleRunsBeside: (transition?: string) => boolean;
   stopIdle: () => void;
   /** Ease out of the current idle back to rest, then start the slot's (new) idle. */
   switchIdle: () => void;
@@ -48,6 +51,17 @@ export interface CharacterAnimationControls {
   // Cleanup method
   cleanup: () => void;
 }
+
+/** Seconds an actor's enter transition takes when the slot sets no `enter_duration`. */
+export const DEFAULT_ENTER_DURATION = 1.2;
+/** Seconds an actor waits before its enter when the slot sets no `enter_delay`. An actor staged on a
+ * scene's first line would otherwise fade in together with the backdrop and read as part of it. */
+export const DEFAULT_ENTER_DELAY = 0.5;
+
+// Idles that animate the content box; every other idle moves the art wrapper.
+const CONTENT_IDLES = new Set(['sway', 'rotate', 'rock', 'nod', 'lean', 'wave', 'wiggle']);
+// Enter/exit transitions that spin the content box as well as the slot root.
+const SPINNING_TRANSITIONS = new Set(['rotate', 'rotateIn', 'rotateOut', 'flip', 'flipVertical']);
 
 export function useCharacterAnimation(
   config: CharacterAnimationConfig
@@ -68,6 +82,8 @@ export function useCharacterAnimation(
   let slumpBreath: gsap.core.Tween | null = null;
   let idleSwitch: gsap.core.Tween | null = null;
   let oneShot: gsap.core.Timeline | null = null;
+  // startIdle ran and stopIdle has not: the actor is idling, or holding still at Graphics: Low.
+  let idleStarted = false;
   const isAnimating = ref(false);
   const currentAnimation = ref<string | null>(null);
 
@@ -89,8 +105,8 @@ export function useCharacterAnimation(
 
   // Computed animation properties
   const enterTransition = computed(() => slot.enter);
-  const enterDuration = computed(() => slot.enter_duration ?? 0.5);
-  const enterDelay = computed(() => slot.enter_delay ?? 0);
+  const enterDuration = computed(() => slot.enter_duration ?? DEFAULT_ENTER_DURATION);
+  const enterDelay = computed(() => slot.enter_delay ?? DEFAULT_ENTER_DELAY);
   const enterEase = computed(() => slot.enter_ease ?? 'power2');
 
   const exitTransition = computed(() => slot.exit);
@@ -108,6 +124,12 @@ export function useCharacterAnimation(
   const saturate = computed(() => slot.saturate ?? 1);
   const sepia = computed(() => slot.sepia ?? 0);
   const hue = computed(() => slot.hue ?? 0);
+
+  // Transitions tween the slot root (and the content box when they spin), idles the art wrapper (or
+  // the content box), so the two only collide when a spinning transition meets a content idle.
+  const idleRunsBeside = (transition?: string) =>
+    !!artWrapperRef.value
+    && !(SPINNING_TRANSITIONS.has(transition ?? '') && CONTENT_IDLES.has(idleAnimation.value ?? ''));
 
   /**
    * Play enter transition animation
@@ -157,7 +179,7 @@ export function useCharacterAnimation(
       bounce: { y: '-100%', opacity: 0 },
       pop: { scale: 0, opacity: 0 },
       sweep: { x: '-100%', opacity: 0 },
-      // Visual effects: Reduced drops the blur (a filter redrawn every frame) and keeps the fade
+      // Graphics at Medium or Low drops the blur (a filter redrawn every frame) and keeps the fade
       blurIn: Global.getInstance().reducedEffects ? { opacity: 0 } : { opacity: 0, filter: 'blur(20px)' },
       moveInLeft: { x: '-100%' },
       moveInRight: { x: '100%' },
@@ -242,8 +264,8 @@ export function useCharacterAnimation(
   const playExit = () => {
     if (!elementRef.value || !contentRef.value) return;
 
-    // Stop idle animations before exit
-    stopIdle();
+    // Stopping the idle snaps the art back to rest, so it bobs on through the exit wherever it can.
+    if (!idleRunsBeside(exitTransition.value)) stopIdle();
 
     const element = elementRef.value;
     const content = contentRef.value;
@@ -339,18 +361,23 @@ export function useCharacterAnimation(
     const content = contentRef.value;
     if (!element || !content) return;
 
-    if (loopAnimation.value) {
-      loopAnimation.value.kill();
-      loopAnimation.value = null;
-    }
+    // An idle that ran on through the exit keeps going; one the exit stopped starts again from rest.
+    const idleKept = !!loopAnimation.value;
+    const contentIdleKept = idleKept && CONTENT_IDLES.has(idleAnimation.value ?? '');
+    if (!idleKept) stopIdle();
     gsap.killTweensOf(element);
-    gsap.killTweensOf(content);
-
     gsap.set(element, { opacity: 1, x: 0, y: 0, scale: 1, filter: 'none', transformOrigin: transformOrigin.value });
-    gsap.set(content, { rotation: 0, rotationX: 0, rotationY: 0, transformOrigin: transformOrigin.value });
+    if (!contentIdleKept) {
+      gsap.killTweensOf(content);
+      gsap.set(content, { rotation: 0, rotationX: 0, rotationY: 0, transformOrigin: transformOrigin.value });
+    }
 
     isAnimating.value = false;
-    currentAnimation.value = null;
+    if (idleKept) currentAnimation.value = `idle:${idleAnimation.value}`;
+    else {
+      currentAnimation.value = null;
+      startIdle({ fromRest: true });
+    }
   };
 
   /**
@@ -358,7 +385,8 @@ export function useCharacterAnimation(
    */
   const playMove = (
     from: { x?: number; y?: number; scale?: number },
-    to: { x?: number; y?: number; scale?: number }
+    to: { x?: number; y?: number; scale?: number },
+    style?: string
   ) => {
     if (!elementRef.value) return;
 
@@ -390,6 +418,17 @@ export function useCharacterAnimation(
       currentAnimation.value = null;
     };
 
+    // `move = blink`: a teleport. Fade out where it stands, jump, and fade in at the new slot,
+    // instead of gliding across the stage.
+    if (style === 'blink') {
+      const fade = contentRef.value ?? element;
+      gsap.timeline({ onComplete: () => { gsap.set(fade, { clearProps: 'opacity' }); onComplete(); } })
+        .to(fade, { opacity: 0, duration: 0.18, ease: 'power2.in' })
+        .add(() => { animatedX.value = targetX; animatedY.value = targetY; animatedScale.value = targetScale; })
+        .to(fade, { opacity: 1, duration: 0.3, ease: 'power2.out' }, '+=0.12');
+      return;
+    }
+
     // Animate x/y/scale on the same timeline so they stay in lockstep — body_bottom
     // = slot.y + 50 + slot.scale × 50 then interpolates monotonically between the
     // two endpoints (no mid-flight dip that would expose cropped legs).
@@ -417,7 +456,7 @@ export function useCharacterAnimation(
   /**
    * Start idle loop animation
    */
-  const startIdle = () => {
+  const startIdle = (opts?: { fromRest?: boolean }) => {
     if (!elementRef.value) return;
 
     // Clear existing loop animation
@@ -431,13 +470,33 @@ export function useCharacterAnimation(
     const type = idleAnimation.value;
     if (!type || type === 'none') return;
 
+    idleStarted = true;
     currentAnimation.value = `idle:${type}`;
 
     const duration = idleDuration.value;
     const intensity = idleIntensity.value;
 
+    // Graphics: Low. Motion idles stay at rest; a pose idle takes its pose without the loop.
+    // force3D off: a 3D transform would give the actor its own GPU layer, which is what Minimal saves.
+    if (Global.getInstance().stillIdles) {
+      if (type === 'slumped') {
+        gsap.set(element, { yPercent: 5 * intensity, rotation: 3 * intensity, transformOrigin: '50% 100%', force3D: false });
+      }
+      return;
+    }
+
     // Define idle animations
     switch (type) {
+      case 'tipsy': {
+        // `sway` moved onto the art wrapper and rocking on the feet: the battle's lunge, hit and death
+        // tweens own .character-content, so this one is safe in fights as well as scenes.
+        const tilt = 2.5 * intensity;
+        loopAnimation.value = gsap.timeline({ repeat: -1 })
+          .to(element, { rotation: tilt, transformOrigin: '50% 100%', duration: duration / 2, ease: 'sine.inOut' })
+          .to(element, { rotation: -tilt, transformOrigin: '50% 100%', duration, ease: 'sine.inOut' })
+          .to(element, { rotation: 0, transformOrigin: '50% 100%', duration: duration / 2, ease: 'sine.inOut' });
+        break;
+      }
       case 'float':
         loopAnimation.value = gsap.to(element, {
           y: `${-15 * intensity}px`,
@@ -757,8 +816,9 @@ export function useCharacterAnimation(
     // characters sharing an idle bob in perfect lockstep and read as one sprite
     // pasted twice. seek() takes TOTAL time, so it wraps through repeats and the
     // yoyo return leg; suppressEvents keeps timeline .call()s (glitch) from firing
-    // on the way there.
-    if (loopAnimation.value && type !== 'slumped') {
+    // on the way there. The seek is a jump to a mid-loop pose, so an actor already
+    // on screen starts from rest instead (`fromRest`).
+    if (loopAnimation.value && type !== 'slumped' && !opts?.fromRest) {
       const anim = loopAnimation.value;
       const cycle = (anim.duration() + anim.repeatDelay()) * (anim.yoyo() ? 2 : 1);
       if (cycle > 0) anim.seek(Math.random() * cycle, true);
@@ -769,6 +829,7 @@ export function useCharacterAnimation(
    * Stop idle loop animation
    */
   const stopIdle = () => {
+    idleStarted = false;
     if (loopAnimation.value) {
       loopAnimation.value.kill();
       loopAnimation.value = null;
@@ -825,7 +886,7 @@ export function useCharacterAnimation(
       onComplete: () => {
         idleSwitch = null;
         stopIdle();   // clears the inline props the tween left at rest values
-        startIdle();
+        startIdle({ fromRest: true });
       },
     });
   };
@@ -841,7 +902,7 @@ export function useCharacterAnimation(
     oneShot?.kill();
     gsap.set(el, { clearProps: 'all' });
     const k = opts.intensity ?? 1;
-    const d = opts.duration ?? ({ lunge: 0.55, recoil: 0.6, hurt: 0.6, hop: 0.45, shake: 0.45, shiver: 0.6, nod: 0.5, bounce: 0.5, flash: 0.45 } as Record<string, number>)[anim] ?? 0.5;
+    const d = opts.duration ?? ({ lunge: 0.55, recoil: 0.6, hurt: 0.6, hop: 0.45, shake: 0.45, shiver: 0.6, nod: 0.5, bounce: 0.5, flash: 0.45, tumble: 0.9, flicker: 1.1, stretch: 1.1 } as Record<string, number>)[anim] ?? 0.5;
     const inward = -opts.side;    // toward what it faces
     const tl = gsap.timeline({ onComplete: () => { gsap.set(el, { clearProps: 'all' }); oneShot = null; } });
     switch (anim) {
@@ -898,6 +959,25 @@ export function useCharacterAnimation(
           { filter: `sepia(${0.9 * k}) saturate(${1 + 5 * k}) hue-rotate(-40deg) brightness(${1 + 0.15 * k})`, duration: d * 0.2, ease: 'power2.out' })
           .to(el, { filter: 'sepia(0) saturate(1) hue-rotate(0deg) brightness(1)', duration: d * 0.8, ease: 'power2.in' });
         break;
+      case 'tumble':
+        // Drops into place from just above, rocking as it falls, and bounces to rest.
+        tl.fromTo(el, { yPercent: -6 * k, rotation: -6 * k * inward, transformOrigin: '50% 100%' },
+          { yPercent: 0, duration: d * 0.6, ease: 'bounce.out' }, 0)
+          .to(el, { rotation: 4 * k * inward, duration: d * 0.25, ease: 'sine.inOut' }, 0)
+          .to(el, { rotation: -2 * k * inward, duration: d * 0.25, ease: 'sine.inOut' }, d * 0.25)
+          .to(el, { rotation: 0, duration: d * 0.5, ease: 'sine.out' }, d * 0.5);
+        break;
+      case 'flicker': {
+        // Wavers like a mirage and comes back solid: smooth, shallow dips, never a hard strobe.
+        const dips = [0.45, 0.85, 0.55, 1];
+        dips.forEach((o) => tl.to(el, { opacity: 1 - (1 - o) * Math.min(k, 1), duration: d / dips.length, ease: 'sine.inOut' }));
+        break;
+      }
+      case 'stretch':
+        // A slow, luxurious stretch: rises tall and thin, holds, and settles back.
+        tl.to(el, { scaleY: 1 + 0.06 * k, scaleX: 1 - 0.03 * k, transformOrigin: '50% 100%', duration: d * 0.45, ease: 'sine.out' })
+          .to(el, { scaleY: 1, scaleX: 1, duration: d * 0.45, ease: 'sine.inOut' }, `+=${d * 0.1}`);
+        break;
       default:
         tl.kill();
         return;
@@ -908,6 +988,12 @@ export function useCharacterAnimation(
   /**
    * Cleanup all animations
    */
+  // The player switched Graphics to or from Low: ease out of the old loop (or pose) and start the
+  // idle again, which now either loops or holds still.
+  watch(() => Global.getInstance().stillIdles, () => {
+    if (idleStarted) switchIdle();
+  });
+
   const cleanup = () => {
     stopIdle();
     idleSwitch?.kill();
@@ -952,6 +1038,7 @@ export function useCharacterAnimation(
     resetToVisible,
     playMove,
     startIdle,
+    idleRunsBeside,
     stopIdle,
     switchIdle,
     playOneShot,

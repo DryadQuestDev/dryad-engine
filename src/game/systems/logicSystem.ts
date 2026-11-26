@@ -65,6 +65,11 @@ export type ActionObject = {
     onGameLoad?: boolean;
     eventDelayed?: boolean;
     /**
+     * Moves the story (scene, enter, exit, battle…). Among a click's delayed actions these run
+     * last, and wait while a window opened by one of the others holds the flow (holdFlow).
+     */
+    movesFlow?: boolean;
+    /**
      * Runs before the paragraph renders and before ANY of its actions fire.
      * Return a scene id to abort the paragraph — its prose is never shown, its
      * sibling actions never run, and the reader jumps to that scene instead.
@@ -571,10 +576,10 @@ export class LogicSystem {
 
         // Data-only choice params: read off the Choice, never dispatched as actions.
         let skip = Object.keys(CHOICE_KEYS);
-        // {choices: "&hub", ignore_replay: true} — a menu that leads back into play is not offered
-        // in a gallery replay, so the replay ends with the scene instead of wandering on.
+        // {choices: "&hub", ignore_replay: true} — a menu or jump that leads back into play is not
+        // taken in a gallery replay, so the replay ends with the scene instead of wandering on.
         if (params.ignore_replay && this.game.coreSystem.getState('replay_mode')) {
-            skip = [...skip, "choices", "choices_over"];
+            skip = [...skip, "choices", "choices_over", "scene"];
         }
         // Delayed actions move the flow (enter, scene, exit, battle, loot…). They run after every
         // other key whatever the authored order, so `{enter: "19", flag: "x = 1"}` sets the flag
@@ -608,10 +613,43 @@ export class LogicSystem {
         if (!this.game.trigger('flow_advance_before', delayedParams)) {
             return false;
         }
-        for (const [param, actionObject] of delayed) {
+        // The moves go last: an action that opens a window ({xp}'s rewards, {loot}) holds the flow,
+        // and the paragraph's own {scene}/{enter} then waits for that window instead of playing
+        // under its mask.
+        const moves = delayed.filter(([, actionObject]) => actionObject.movesFlow);
+        const dungeon = this.game.dungeonSystem;
+        const batch = dungeon.beginFlowBatch();
+        try {
+            for (const [param, actionObject] of delayed) {
+                if (!actionObject.movesFlow) this.dispatchAction(actionObject, params[param], param);
+            }
+        } finally {
+            dungeon.endFlowBatch(batch);
+        }
+        if (batch.held && !batch.released) {
+            const held: Record<string, any> = {};
+            for (const [param] of moves) {
+                held[param] = params[param];
+            }
+            dungeon.flowHold = { fromSceneId: dungeon.currentSceneId.value, actions: held };
+            return true;
+        }
+        for (const [param, actionObject] of moves) {
             this.dispatchAction(actionObject, params[param], param);
         }
+        // A window that closed before this click finished (a locked chest) asked to go on.
+        if (batch.released && !moves.length) {
+            dungeon.nextScene(batch.instant);
+        }
         return true;
+    }
+
+    /** Run held moves straight away: they already passed flow_advance_before when they were clicked. */
+    public dispatchHeldActions(params: Record<string, any>): void {
+        for (const param of Object.keys(params)) {
+            const actionObject = this.actionRegistry.get(param);
+            if (actionObject) this.dispatchAction(actionObject, params[param], param);
+        }
     }
 
     private dispatchAction(actionObject: any, value: any, key: string) {
@@ -983,6 +1021,23 @@ export class LogicSystem {
                 return `<span class='lore-link' data-lore-id='${id}' data-lore-kind='status' tabindex='0'>${name}</span>`;
             }
 
+            if (kind === 'skill') {
+                // The same path the {skill} action takes: `tree_id.slot_id`, or `character_id.tree_id.slot_id`
+                // so the card shows that character's level.
+                const parts = id.split('.');
+                const [treeId, slotId] = parts.length === 3 ? parts.slice(1) : parts.length === 2 ? parts : [];
+                const node = treeId && slotId
+                    ? this.game.characterSystem.skillTreesMap.get(treeId)?.skills?.find(s => s.id === slotId)
+                    : undefined;
+                const slot = node?.skill ? this.game.characterSystem.skillSlotsMap.get(node.skill) : undefined;
+                if (!slot) {
+                    gameLogger.error(`Unknown skill "${id}" in [[skill:${id}]] (expected tree_id.slot_id or character_id.tree_id.slot_id)`);
+                    return customLabel || id;
+                }
+                const name = customLabel || slot.name || slotId;
+                return `<span class='lore-link' data-lore-id='${id}' data-lore-kind='skill' tabindex='0'>${name}</span>`;
+            }
+
             if (kind && kind !== 'record') {
                 gameLogger.warn(`Unknown lore kind "${kind}" in [[${kind}:${id}]] — falling back to label`);
                 return customLabel || id;
@@ -992,6 +1047,12 @@ export class LogicSystem {
             if (!record) {
                 gameLogger.error(`Unknown record "${id}" in [[${bang}${id}]]`);
                 return customLabel || id;
+            }
+            // A writer note (a record in a debug tree): a dashed link in dev mode; for a player only its
+            // label, so a bare [[id]] prints nothing and the note's title never reaches the page.
+            if (narrative.isDebugRecord(id)) {
+                if (!this.game.isDevMode()) return customLabel || '';
+                return `<span class='lore-link debug-link' data-lore-id='${id}' tabindex='0'>${customLabel || record.title || id}</span>`;
             }
             if (bang === '!') {
                 narrative.discoverRecord(id);
@@ -1328,7 +1389,9 @@ export class LogicSystem {
         choice.params = params;
         //console.log("actionObject", actionObject);
         choice.isVisible = computed(() => this.performConditionalEvaluation(params));
-        choice.isAvailable = computed(() => this.performConditionalEvaluation(params, true));
+        const activeOpen = computed(() => this.performConditionalEvaluation(params, true));
+        choice.activeCheck = () => activeOpen.value;
+        choice.isAvailable = computed(() => activeOpen.value && choice.requirementsMet());
         this.performChoiceModifier(choice, params);
         return choice;
     }

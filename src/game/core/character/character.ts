@@ -1,5 +1,6 @@
 import { computed, ComputedRef, reactive, Ref, ref } from "vue";
 import { Status, SpineViewConfig, StaticArtViewConfig } from "./status";
+import { DEFAULT_HIT_AREA, hitAreasByView, type HitArea } from "../../../shared/utils/hitArea";
 import { Skip, Populate, load } from "../../../utility/save-system";
 import { Game } from "../../game";
 import { EntityStatObject } from "../../../schemas/entityStatSchema";
@@ -114,6 +115,10 @@ export class Character {
 
   // Static (non-spine) art placement keyed by view, same key scheme as spineViews.
   public staticArtViews: Map<string, StaticArtViewConfig> = new Map();
+
+  // The clickable part of the body keyed by view, merged across statuses (the last one wins per
+  // view). Only a character without a template goes by it: see getHitArea.
+  public hitAreas: Map<string, HitArea> = new Map();
 
 
   // Skills Logic
@@ -503,13 +508,6 @@ export class Character {
       throw new Error(`Character Trait ${key} does not exist`);
     }
 
-    if (trait.is_persistent === true) {
-      let templateTrait = this.getTemplateTrait(key);
-      if (templateTrait !== undefined && templateTrait !== null) {
-        return templateTrait;
-      }
-    }
-
     return this.traits[key] ?? null;
   }
 
@@ -635,6 +633,32 @@ export class Character {
       dy: config.artDy ?? 0,
       scale: config.artScale ?? 1,
     };
+  }
+
+  /**
+   * The part of the body that takes clicks in a view, in % of the body's square in its slot: the
+   * view's own box, else the default view's, else the middle 60% at full height. Read from the
+   * character's template when it has one; from the character itself only when it has none.
+   */
+  public getHitArea(view?: string): HitArea {
+    const key = this.normalizeView(view);
+    const system = Game.getInstance().characterSystem;
+    const template = system.getCharacterTemplate(this.id, this.templateId);
+    // A character made in play with no template behind it has only what it was created with.
+    if (!template) return this.hitAreas.get(key) ?? this.hitAreas.get('') ?? DEFAULT_HIT_AREA;
+    // Otherwise the template is read, not the copy the character carries: that copy travels in the
+    // save, and would keep an old box after the art is retuned. A status the character carries can
+    // bring its own box (a transformation); it is read from its definition too, and a later one wins.
+    const lists = [hitAreasByView((template as any).hit_areas)];
+    for (const statusId of this.statuses.keys()) lists.push(hitAreasByView((system.statusesMap?.get(statusId) as any)?.hit_areas));
+    let own: HitArea | undefined;
+    let base: HitArea | undefined;
+    for (const byView of lists) {
+      if (!byView) continue;
+      own = byView.get(key) ?? own;
+      base = byView.get('') ?? base;
+    }
+    return own ?? base ?? DEFAULT_HIT_AREA;
   }
 
   /**
@@ -807,6 +831,7 @@ export class Character {
     const newStatIds = new Set<string>();
     const newSpineViews = new Map<string, SpineViewConfig>();
     const newStaticArtViews = new Map<string, StaticArtViewConfig>();
+    const newHitAreas = new Map<string, HitArea>();
 
     for (const status of this.statuses.values()) {
       // Properties: latest status overwrites (unless is_merge)
@@ -869,6 +894,8 @@ export class Character {
           });
         }
       }
+
+      for (const [viewKey, area] of status.hitAreas) newHitAreas.set(viewKey, area);
 
       // Static art: same per-view partial-override as spine.
       if (status.staticArtViews.size > 0) {
@@ -933,6 +960,7 @@ export class Character {
     // Spine: unified map ('' = default, 'back' = back view, etc.)
     this.spineViews = newSpineViews;
     this.staticArtViews = newStaticArtViews;
+    this.hitAreas = newHitAreas;
 
     // Initialize skinLayerStyles for new skin layers
     for (const layerId of newSkinLayers) {

@@ -1585,12 +1585,10 @@ export class CoreSystem {
 
     for (const task of list) {
       const result = (task.callback as (...a: typeof args) => boolean | void)(...args);
-      // If callback returns boolean, stop propagation
+      // Only false stops the chain. A listener that returns true (or anything else) while just
+      // leaving its own code must never silence the listeners after it.
       if (result === false) {
         return false;
-      }
-      if (result === true) {
-        return true;
       }
     }
 

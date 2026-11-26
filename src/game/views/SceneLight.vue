@@ -9,11 +9,14 @@ import { IDENTITY_GRADE, GRADE_FADE_DURATION, type SceneGrade, type SceneGradeSt
 // Light over the scene BACKGROUNDS, driven by the grade's sky_* / vignette / rays fields:
 //  - a sky gradient (top → mid → bottom) in soft-light, so it recolours the plate instead of
 //    covering it — a stop at mid-grey changes nothing, warmer stops glow, darker ones shade;
+//  - a kaleidoscope (prism): rainbow wedges fanning from the upper middle in colour blend, so the
+//    plate keeps its own light and detail and only its hues turn to a spectrum. A static CSS
+//    gradient, so it costs nothing per frame;
 //  - a vignette in multiply;
 //  - light rays: pixi-filters' GodrayFilter on its own small, transparent Pixi canvas in screen
 //    blend, tinted by the grade's highlight colour. The canvas exists only while rays are up.
 //
-// The three layers render straight into #backgrounds-wrapper (no wrapping element): a blend mode
+// The layers render straight into #backgrounds-wrapper (no wrapping element): a blend mode
 // mixes with what lies under it inside the nearest stacking context, and a wrapper with its own
 // z-index would be that context — the layers would blend with each other, never with the plates.
 // Above every plate, below the actors (a separate, higher wrapper), so actors and the map never get
@@ -25,7 +28,7 @@ const game = Game.getInstance();
 const LIGHT_KEYS = [
   'sky_top_r', 'sky_top_g', 'sky_top_b', 'sky_mid_r', 'sky_mid_g', 'sky_mid_b',
   'sky_bottom_r', 'sky_bottom_g', 'sky_bottom_b', 'sky_amount', 'vignette', 'rays', 'rays_angle',
-  'highlight_r', 'highlight_g', 'highlight_b',
+  'highlight_r', 'highlight_g', 'highlight_b', 'prism',
 ] as const;
 type LightKey = typeof LIGHT_KEYS[number];
 type Light = Record<LightKey, number>;
@@ -34,6 +37,7 @@ const pick = (g: Partial<SceneGrade> | undefined): Light =>
   Object.fromEntries(LIGHT_KEYS.map(k => [k, g?.[k] ?? IDENTITY_GRADE[k]])) as Light;
 
 const skyRef = ref<HTMLDivElement | null>(null);
+const prismRef = ref<HTMLDivElement | null>(null);
 const vignetteRef = ref<HTMLDivElement | null>(null);
 const raysRef = ref<HTMLDivElement | null>(null);
 
@@ -117,6 +121,7 @@ function paint() {
       + `${rgb(current.sky_bottom_r, current.sky_bottom_g, current.sky_bottom_b)} 100%)`;
     sky.style.opacity = String(current.sky_amount);
   }
+  if (prismRef.value) prismRef.value.style.opacity = String(current.prism);
   if (vignetteRef.value) vignetteRef.value.style.opacity = String(current.vignette);
 
   if (raysRef.value) raysRef.value.style.opacity = String(current.rays);
@@ -161,6 +166,7 @@ onUnmounted(() => {
 
 <template>
   <div v-show="hasArt" ref="skyRef" class="scene-light scene-light-sky" aria-hidden="true"></div>
+  <div v-show="hasArt" ref="prismRef" class="scene-light scene-light-prism" aria-hidden="true"></div>
   <div v-show="hasArt" ref="vignetteRef" class="scene-light scene-light-vignette" aria-hidden="true"></div>
   <div v-show="hasArt" ref="raysRef" class="scene-light scene-light-rays" aria-hidden="true"></div>
 </template>
@@ -179,14 +185,22 @@ onUnmounted(() => {
   mix-blend-mode: soft-light;
 }
 
-.scene-light-vignette {
+/* Six spectrums around the centre, each running red → violet → red, so wedges meet without seams. */
+.scene-light-prism {
   z-index: 9001;
+  mix-blend-mode: color;
+  background: repeating-conic-gradient(from 0deg at 50% 42%,
+    #ff4040 0deg, #ffa040 9deg, #fff040 17deg, #50ff70 26deg, #40d8ff 34deg, #6060ff 43deg, #e040ff 51deg, #ff4040 60deg);
+}
+
+.scene-light-vignette {
+  z-index: 9002;
   mix-blend-mode: multiply;
   background: radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.85) 100%);
 }
 
 .scene-light-rays {
-  z-index: 9002;
+  z-index: 9003;
   mix-blend-mode: screen;
   overflow: hidden;
 }

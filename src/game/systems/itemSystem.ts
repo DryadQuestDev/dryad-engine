@@ -59,6 +59,7 @@ export class ItemSystem {
     public itemCategoriesMap: Map<string, ItemCategoryObject> = new Map();
     @Skip()
     public itemRecipesMap: Map<string, ItemRecipeObject> = new Map();
+    @Skip()
     public recipeGroupsMap: Map<string, RecipeGroupObject> = new Map();
 
     @Populate(Inventory, { mode: 'merge' })
@@ -263,11 +264,11 @@ export class ItemSystem {
             // Left undefined when the template omits it, so the party-inventory over-capacity
             // fallback (resolved in addItem) applies.
             inventory.allowOverCapacity = templateObj.allow_over_capacity;
-            // A recipe-bearing inventory is a crafting station: default `interactive` to 'craft' (the
-            // apply-button CSS class → "Craft" label) so games don't have to set it by hand.
             inventory.traits = templateObj.traits || {};
             const templateRecipes = this.resolveTemplateRecipes(templateObj);
-            inventory.interactive = templateObj.interactive || (templateRecipes.length ? 'craft' : '');
+            // Only the authored value: the 'craft' default and a recipe group's button are resolved
+            // when read (Inventory.getApplyButton), since a value stored here is frozen into the save.
+            inventory.interactive = templateObj.interactive || '';
 
             // Add recipes
             for (let recipeId of templateRecipes) {
@@ -297,6 +298,41 @@ export class ItemSystem {
         return [...new Set(recipeIds)];
     }
 
+    /** The first of a station's recipe groups that customizes its apply button, if any. */
+    public getApplyButtonGroup(templateObj: ItemInventoryObject | undefined): RecipeGroupObject | undefined {
+        for (const groupId of templateObj?.group_recipes || []) {
+            const group = this.recipeGroupsMap.get(groupId);
+            if (group?.button_name || group?.button_class) return group;
+        }
+        return undefined;
+    }
+
+    /**
+     * A station's apply-button type (`interactive`, else its recipe group's `button_class`, else
+     * `craft`), or '' for an inventory without one. Reads the live inventory when it exists, so a
+     * choice can tell a station before anyone has opened it.
+     */
+    public getStationType(inventoryId: string): string {
+        const live = this.inventories.value.get(inventoryId);
+        if (live) return live.getApplyButton();
+
+        const template = this.inventoryTemplatesMap.get(inventoryId);
+        if (!template) return '';
+        if (template.interactive) return template.interactive;
+        const group = this.getApplyButtonGroup(template);
+        if (group) return group.button_class || 'craft';
+        return this.resolveTemplateRecipes(template).length ? 'craft' : '';
+    }
+
+    /** The `icon` of the first of a station's recipe groups that has one, or ''. */
+    public getStationIcon(inventoryId: string): string {
+        for (const groupId of this.inventoryTemplatesMap.get(inventoryId)?.group_recipes || []) {
+            const icon = this.recipeGroupsMap.get(groupId)?.icon;
+            if (icon) return icon;
+        }
+        return '';
+    }
+
     public addInventory(inventory: Inventory): void {
         this.inventories.value.set(inventory.id, inventory);
     }
@@ -320,6 +356,9 @@ export class ItemSystem {
             throw new Error(`Inventory with id "${inventoryId}" not found.`);
         }
 
+        // Held before the key check, so a refusal below goes on through resumeFlow like a close.
+        this.game.dungeonSystem.holdFlow();
+
         // Key lock (inventory traits key / key_consume): auto-use the key or refuse to open.
         // Template traits win over the instance snapshot so mid-production lock edits reach old
         // saves; the instance copy covers runtime-created inventories with no template.
@@ -334,7 +373,7 @@ export class ItemSystem {
                 // MAIN flow: drop any branch resume first, or the refused branch's success prose
                 // would play.
                 this.game.dungeonSystem.pendingResume = null;
-                this.game.dungeonSystem.nextScene();
+                this.game.dungeonSystem.resumeFlow();
                 return;
             }
         }
@@ -781,7 +820,7 @@ export class ItemSystem {
     public closeExchangeInventory(exchangeInventory: Inventory): void {
         const previousOverlayState = this.game.coreSystem.getState('previous_overlay_state');
         this.game.trigger("inventory_close", exchangeInventory);
-        this.game.dungeonSystem.nextScene();
+        this.game.dungeonSystem.resumeFlow();
         // Restore the overlay state that was active before the exchange opened
         this.game.coreSystem.setState('overlay_state', previousOverlayState);
         this.game.coreSystem.setState('previous_overlay_state', null);

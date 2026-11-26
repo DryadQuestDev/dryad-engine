@@ -32,6 +32,7 @@ For the action rows see ->builtins.actions.
 | `sickly` | Green cast, olive shadows, vignette |
 | `bloodied` | Red wash, tunnel-vision vignette |
 | `dream` | Soft, bright, lavender-pink, glowing beams |
+| `prismatic` | Euphoric rainbow high: stark, bright, oversaturated, a kaleidoscope of rainbow wedges, light rays |
 | `nightmare` | Crushed dark, high contrast, near-closed vignette |
 | **Utility** | |
 | `memory` | Sepia flashback, faded blacks, old-photo vignette |
@@ -81,6 +82,7 @@ For the action rows see ->builtins.actions.
 | `sky_top`, `sky_mid`, `sky_bottom` | hex | scene backgrounds |
 | `sky_amount`, `vignette`, `rays` | 0–1 | scene backgrounds |
 | `rays_angle` | degrees, 0 = vertical | scene backgrounds |
+| `prism` | 0–1 | scene backgrounds (kaleidoscope: rainbow wedges recolour the hues, the plate keeps its light) |
 | `actor_strength` | 0–1, default 0.5 | actors (share of the grade they take) |
 
 Numbers need a leading zero — write `0.5`, never `.5`. A hex colour may be written unquoted.

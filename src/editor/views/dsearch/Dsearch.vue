@@ -187,7 +187,7 @@ function findStringArrayKeysRecursive(schema: any, currentPath: string = '', key
             const fieldSchema = schema[key];
             const newPath = currentPath ? `${currentPath}.${key}` : key;
             if (fieldSchema && typeof fieldSchema === 'object') {
-                if (fieldSchema.type === 'string[]') keys.push(newPath);
+                if (fieldSchema.type === 'string[]' || fieldSchema.type === 'dungeonRoom[]' || fieldSchema.type === 'dungeonScene[]') keys.push(newPath);
                  else if (fieldSchema.type === 'schema' && fieldSchema.objects) findStringArrayKeysRecursive(fieldSchema.objects, newPath, keys);
             }
         }

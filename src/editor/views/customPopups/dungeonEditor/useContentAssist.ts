@@ -1,7 +1,7 @@
 import { inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type InjectionKey, type Ref, type ShallowRef } from 'vue';
 import {
-  completeAt, describeAt,
-  type AssistMode, type AssistPlace, type Candidate, type Completion, type HoverInfo, type JumpTarget,
+  completeAt, contentLinksIn, describeAt,
+  type AssistMode, type AssistPlace, type Candidate, type Completion, type ContentLink, type HoverInfo, type JumpTarget,
 } from '../../../../utility/dungeonEditor/assist';
 import { caretRect, offsetAtPoint } from './textareaMeasure';
 
@@ -11,8 +11,12 @@ export type ContentAssistProvider = {
   place(el: HTMLElement, mode: AssistMode): AssistPlace | null;
   /** Whether the list opens by itself while typing; the hotkey always opens it. */
   autoOpen: Ref<boolean>;
-  /** Ctrl+click on an id; without it, ids are only described. */
+  /** A click on a painted link; without it, ids are only described. */
   jump?(target: JumpTarget): void;
+  /** Bumped when what ids resolve against changes, so painted links are found again. */
+  version?: Ref<number>;
+  /** Whether a jump has somewhere to land (an entry's file has an editor tab); only those are painted. */
+  opens?(target: JumpTarget): boolean;
   /** The editable whose list or hover card is showing: the popup draws one layer for all of them. */
   active: ShallowRef<ContentAssist | null>;
 };
@@ -23,22 +27,28 @@ export type ContentAssist = ReturnType<typeof useContentAssist>;
 
 const HOVER_DELAY = 400;
 
+const inLink = (links: ContentLink[] | undefined, offset: number) =>
+  offset >= 0 ? links?.find((l) => offset >= l.start && offset < l.end) ?? null : null;
+
 /**
  * Completion and hover for one textarea. Ctrl+Space opens the list anywhere; with auto-open on it
- * also opens while typing where something can be offered. A pause over an id shows what it is,
- * and Ctrl+click jumps to it.
+ * also opens while typing where something can be offered. A pause over an id shows what it is.
+ * `links` are the ids the editable paints (useContentLinks), which a click opens: their hover card
+ * says so.
  */
 export function useContentAssist(
   taRef: Ref<HTMLTextAreaElement | null>,
   mode: () => AssistMode | undefined,
   provider: ContentAssistProvider | null = inject(CONTENT_ASSIST, null),
+  links?: Ref<ContentLink[]>,
 ) {
   const list = shallowRef<Completion | null>(null);
   const active = ref(0);
   /** What has been typed of the token so far, for the list to bold. */
   const token = ref('');
   const anchor = shallowRef<DOMRect | null>(null);
-  const hover = shallowRef<{ info: HoverInfo; x: number; y: number } | null>(null);
+  /** `link`: the id is painted as a link, so a plain click opens it. */
+  const hover = shallowRef<{ info: HoverInfo; x: number; y: number; link: boolean } | null>(null);
   let explicit = false;
   let hoverTimer = 0;
 
@@ -138,11 +148,11 @@ export function useContentAssist(
     hover.value = null;
   }
 
-  function infoAt(x: number, y: number): HoverInfo | null {
+  function infoAt(x: number, y: number, offset = -2): HoverInfo | null {
     const ta = taRef.value;
     const place = placeFor();
     if (!ta || !place) return null;
-    const offset = offsetAtPoint(ta, x, y);
+    if (offset === -2) offset = offsetAtPoint(ta, x, y);
     const info = offset < 0 ? null : describeAt(ta.value, offset, place);
     return info && !provider?.jump ? { ...info, jump: undefined } : info;
   }
@@ -154,18 +164,11 @@ export function useContentAssist(
     hideHover();
     const { clientX: x, clientY: y } = e;
     hoverTimer = window.setTimeout(() => {
-      const info = infoAt(x, y);
-      hover.value = info ? { info, x, y } : null;
+      const ta = taRef.value;
+      const offset = ta ? offsetAtPoint(ta, x, y) : -1;
+      const info = infoAt(x, y, offset);
+      hover.value = info ? { info, x, y, link: !!inLink(links?.value, offset) } : null;
     }, HOVER_DELAY);
-  }
-
-  function onMouseDown(e: MouseEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || !provider?.jump) return;
-    const info = infoAt(e.clientX, e.clientY);
-    if (!info?.jump) return;
-    e.preventDefault();
-    hideHover();
-    provider.jump(info.jump);
   }
 
   function onScroll() {
@@ -180,7 +183,6 @@ export function useContentAssist(
     ta.addEventListener('blur', onBlur);
     ta.addEventListener('mousemove', onMouseMove);
     ta.addEventListener('mouseleave', hideHover);
-    ta.addEventListener('mousedown', onMouseDown);
     ta.addEventListener('scroll', onScroll);
   }
 
@@ -191,7 +193,6 @@ export function useContentAssist(
     ta.removeEventListener('blur', onBlur);
     ta.removeEventListener('mousemove', onMouseMove);
     ta.removeEventListener('mouseleave', hideHover);
-    ta.removeEventListener('mousedown', onMouseDown);
     ta.removeEventListener('scroll', onScroll);
   }
 
@@ -230,4 +231,82 @@ export function useContentAssist(
   });
 
   return self;
+}
+
+/**
+ * The ids in one editable's text that a plain click opens (scene ids, `&anchors`, characters), for
+ * the editable to paint. Found again when its text changes and when the dungeon's index does. Over
+ * one the pointer shows a hand; Alt+click puts the caret in it instead of opening it.
+ */
+export function useContentLinks(
+  taRef: Ref<HTMLTextAreaElement | null>,
+  text: () => string,
+  mode: () => AssistMode | undefined,
+  provider: ContentAssistProvider | null = inject(CONTENT_ASSIST, null),
+): ShallowRef<ContentLink[]> {
+  const links = shallowRef<ContentLink[]>([]);
+  if (!provider?.jump) return links;
+  const jump = provider.jump;
+  watch([taRef, text, mode, () => provider.version?.value], () => {
+    const ta = taRef.value;
+    const m = mode();
+    const t = text();
+    const place = ta && m && t ? provider.place(ta, m) : null;
+    const found = place ? contentLinksIn(t, place) : [];
+    const next = provider.opens ? found.filter((l) => provider.opens!(l.jump)) : found;
+    const prev = links.value;
+    const same = next.length === prev.length && next.every((l, i) => l.start === prev[i].start && l.end === prev[i].end && l.kind === prev[i].kind);
+    if (!same) links.value = next;
+  }, { immediate: true });
+
+  // A click that only placed the caret, not a drag or a double click.
+  const onClick = (e: MouseEvent) => {
+    const ta = taRef.value;
+    if (!ta || !links.value.length || e.button !== 0 || e.detail !== 1) return;
+    if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey || ta.selectionStart !== ta.selectionEnd) return;
+    const link = inLink(links.value, offsetAtPoint(ta, e.clientX, e.clientY));
+    if (!link) return;
+    ta.blur();
+    jump(link.jump);
+  };
+
+  // The hand over a link, the text cursor elsewhere: measured once a frame, and only while there are links.
+  let frame = 0;
+  let pointer: MouseEvent | null = null;
+  const pointAt = () => {
+    frame = 0;
+    const ta = taRef.value;
+    const e = pointer;
+    if (!ta || !e) return;
+    const offset = e.buttons || e.altKey ? -1 : offsetAtPoint(ta, e.clientX, e.clientY);
+    ta.style.cursor = inLink(links.value, offset) ? 'pointer' : '';
+  };
+  const onMove = (e: MouseEvent) => {
+    pointer = e;
+    if (!links.value.length) {
+      if (taRef.value?.style.cursor) taRef.value.style.cursor = '';
+      return;
+    }
+    if (!frame) frame = requestAnimationFrame(pointAt);
+  };
+  const onLeave = () => {
+    pointer = null;
+    if (taRef.value) taRef.value.style.cursor = '';
+  };
+  const listen = (ta: HTMLTextAreaElement | null | undefined, on: boolean) => {
+    if (!ta) return;
+    const method = on ? 'addEventListener' : 'removeEventListener';
+    ta[method]('click', onClick as EventListener);
+    ta[method]('mousemove', onMove as EventListener);
+    ta[method]('mouseleave', onLeave);
+  };
+  watch(taRef, (ta, old) => {
+    listen(old, false);
+    listen(ta, true);
+  }, { immediate: true });
+  onBeforeUnmount(() => {
+    cancelAnimationFrame(frame);
+    listen(taRef.value, false);
+  });
+  return links;
 }

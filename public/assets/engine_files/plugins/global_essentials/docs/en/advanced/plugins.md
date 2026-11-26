@@ -80,10 +80,16 @@ Each field in your schema defines one form input:
 | `schema[]` | Array of nested objects |
 | `color` | Color picker |
 | `date` | Calendar picker, stored as `YYYY-MM-DD` text |
+| `dungeonRoom` | A room: a dropdown for the dungeon and one for its room, stored as `dungeon_id.room_id` text |
+| `dungeonRoom[]` | A list of rooms, one `dungeonRoom` row per entry |
+| `dungeonScene` | A scene: dropdowns for the dungeon, the room and the scene, stored as `dungeon_id.room_id.scene_id` text |
+| `dungeonScene[]` | A list of scenes, one `dungeonScene` row per entry |
 
 For `chooseOne` and `chooseMany`, you can:
 - Provide static `options` array
 - Use `fromFile` to load options from another data file (e.g., `"character_traits"`)
+
+The `dungeonRoom` and `dungeonScene` types and their lists offer the game's dungeons (in a mod, the base game's and the mod's own), each dungeon's rooms from its **Rooms** tab and each room's scenes from its content. Leave the dungeon empty and the field stores the room alone (`room_id`, or `room_id.scene_id`). The pencil button beside the dropdowns turns them into one text input for what the lists cannot offer: a shadow dungeon, an `&anchor`, a slot after `@`. A value the lists do not have opens as text. Scripts read the value as plain text, or a list of texts.
 
 ---
 

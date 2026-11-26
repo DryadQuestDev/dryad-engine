@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { buildLintContext, forDungeon } from '../utility/dungeonEditor/lintContext';
 import { lintDungeonContent } from '../utility/dungeonEditor/lint';
 import { parseToAst } from '../utility/dungeonEditor/parseToAst';
-import { buildContentParsed, sourceHash } from '../utility/contentParsed';
+import { buildContentParsed, roomPicturesOf, sourceHash, type PictureSize } from '../utility/contentParsed';
 import { loadBuiltins, nodeLintIO } from './nodeLintIO';
 import { imageSize } from './imageSize';
 
@@ -113,7 +113,8 @@ function parse(args: Args): number {
       const raw = read(path.join(dir, 'content_raw.txt'));
       if (raw === null) continue;
       const configText = read(path.join(dir, 'config.json'));
-      const hash = sourceHash(raw, configText ?? '');
+      const roomPictures = roomPicturesOf(read(path.join(dir, 'rooms.json')));
+      const hash = sourceHash(raw, configText ?? '', roomPictures);
       const parsedFile = path.join(dir, 'content_parsed.json');
       let stored: string | undefined;
       try {
@@ -132,7 +133,13 @@ function parse(args: Args): number {
         mapSize = imageSize(path.join(args.assets, config.image.replace(/^\/?assets\//, '')));
         if (!mapSize) console.warn(`${id}: image not found or unreadable: ${config.image}`);
       }
-      fs.writeFileSync(parsedFile, JSON.stringify(buildContentParsed(raw, config, mapSize, { hash }), null, 2), 'utf8');
+      const pictureSizes: Record<string, PictureSize> = {};
+      for (const image of roomPictures) {
+        const size = imageSize(path.join(args.assets, image.replace(/^\/?assets\//, '')));
+        if (size) pictureSizes[image] = { width: size.width, height: size.height };
+        else console.warn(`${id}: room picture not found or unreadable: ${image}`);
+      }
+      fs.writeFileSync(parsedFile, JSON.stringify(buildContentParsed(raw, config, mapSize, { hash }, pictureSizes), null, 2), 'utf8');
       console.log(`regenerated ${path.relative(process.cwd(), parsedFile)}`);
       written++;
     }

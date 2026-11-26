@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue';
 import { useStorage } from '@vueuse/core';
 import { Editor } from './editor';
 import { EDITOR_TABS } from './editorTabs';
@@ -11,9 +12,15 @@ const dformTabState = useStorage(
 );
 
 /**
+ * The entry an id jump lands on, for the form of tab `tabKey` (`main-sub`) to scroll to once its
+ * list has loaded. Matched by exact id: the ID filter only narrows the list, and `wren` also
+ * shows `wren_mother`. The form clears it when it has landed.
+ */
+export const pendingEntityJump = shallowRef<{ tabKey: string; id: string } | null>(null);
+
+/**
  * Navigate the editor to an entity's tab with the shared ID filter pre-seeded to
- * its id, so the tab opens showing that entity. Uses the native id-filter
- * navigation only — no uid resolution, no bookmark scrolling.
+ * its id, and scroll the form to the entry with exactly that id.
  *
  * Callers must ensure no custom popup is open when this runs (a wrapper popup's
  * Save targets the LIVE activeObject and would hit the wrong file after the
@@ -22,17 +29,33 @@ const dformTabState = useStorage(
 export async function jumpToEntity(mainTab: string, subTab: string, entityId: string): Promise<void> {
   const editor = Editor.getInstance();
 
+  // One history entry for the whole jump, so Back returns to where it started.
+  await editor.history.track(async () => {
+    seedTabFilter(mainTab, subTab, entityId);
+    const jump = { tabKey: `${mainTab}-${subTab}`, id: entityId };
+    pendingEntityJump.value = jump;
+    // A tab without that entry (or without a list) never lands it: let it go.
+    window.setTimeout(() => { if (pendingEntityJump.value === jump) pendingEntityJump.value = null; }, 5000);
+
+    // Set the subtab BEFORE setMainTab — it chains into the tab's remembered
+    // subtab, and setting it afterwards would race two loadActiveObject calls.
+    editor.state.selectedSubTabs[mainTab] = subTab;
+    await editor.setMainTab(mainTab);
+
+    // Belt-and-braces: when the target tab is already the current one, the tabKey
+    // watcher that restores idFilter from storage never fires — apply directly.
+    editor.idFilter.value = entityId;
+  });
+}
+
+/**
+ * Store the ID filter a form tab opens with, so it shows that filter when it is next entered.
+ * A jump starts the tab at the top; Back / Forward keeps the spot it was left on.
+ */
+export function seedTabFilter(mainTab: string, subTab: string, idFilter: string, keepBookmark = false): void {
   const tabKey = `${mainTab}-${subTab}`;
-  dformTabState.value[tabKey] = { ...dformTabState.value[tabKey], idFilter: entityId, activeBookmark: '' };
-
-  // Set the subtab BEFORE setMainTab — it chains into the tab's remembered
-  // subtab, and setting it afterwards would race two loadActiveObject calls.
-  editor.state.selectedSubTabs[mainTab] = subTab;
-  await editor.setMainTab(mainTab);
-
-  // Belt-and-braces: when the target tab is already the current one, the tabKey
-  // watcher that restores idFilter from storage never fires — apply directly.
-  editor.idFilter.value = entityId;
+  const prev = dformTabState.value[tabKey];
+  dformTabState.value[tabKey] = { ...prev, idFilter, activeBookmark: keepBookmark ? prev?.activeBookmark : '' };
 }
 
 /** Main tab that holds a subtab (`item_templates` -> `items`), or null. */

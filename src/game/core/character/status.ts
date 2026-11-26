@@ -1,3 +1,4 @@
+import { hitAreasByView, type HitArea } from '../../../shared/utils/hitArea';
 import { CharacterStatusObject } from '../../../schemas/characterStatusSchema';
 import { Game } from '../../game';
 import { BaseStatusObject } from '../../../schemas/characterStatusSchema';
@@ -62,6 +63,11 @@ export class Status {
 
     // Static (non-spine) art placement keyed by view, same key scheme as spineViews.
     public staticArtViews: Map<string, StaticArtViewConfig> = new Map();
+
+    // The clickable part of the body keyed by view, same key scheme as spineViews. A character that
+    // has a template reads its box from the template instead (Character.getHitArea); this copy is
+    // what a character made in play without one goes by.
+    public hitAreas: Map<string, HitArea> = new Map();
 
     // Per-instance storage. Single-stack statuses always have length 1.
     // Multi-stack statuses append a new instance per apply (DD-style).
@@ -171,6 +177,10 @@ export class Status {
                 this.staticArtViews.set(key, view);
             }
         }
+
+        // Hit areas: array of { view?, y, width, height }.
+        const hitAreas = hitAreasByView((obj as any).hit_areas);
+        if (hitAreas) this.hitAreas = new Map(hitAreas);
 
         // Resolve ability_modifiers: string IDs (from editor) → deep-cloned template objects
         const rawMods: any[] = obj.ability_modifiers || [];

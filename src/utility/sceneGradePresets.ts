@@ -136,6 +136,18 @@ export const RAW_GRADE_PRESETS: Record<string, Partial<SceneGrade>> = {
     rays: 0.25, rays_angle: 0,
     actor_strength: 0.8
   },
+  // A magic high, stark and bright (user: "more stark bright colors"). The one preset that pushes
+  // saturation PAST the source, with contrast up and no tint at all: a tint drags every colour toward
+  // itself and muddies the spectrum. Brightness stays at 1: tuned at 1.35 on a night plate it
+  // clipped already-bright pastel plates to white. The colour comes from the kaleidoscope (prism) and
+  // a magenta → yellow → cyan sky band; actors take only half, so faces stay true.
+  prismatic: {
+    brightness: 1, saturate: 2.6, contrast: 1.25, hue: 0, r: 255, g: 255, b: 255, tint_amount: 0,
+    shadow_r: 96, shadow_g: 64, shadow_b: 255, shadow_amount: 0.08, highlight_r: 255, highlight_g: 240, highlight_b: 160, highlight_amount: 0,
+    sky_top_r: 255, sky_top_g: 64, sky_top_b: 255, sky_mid_r: 255, sky_mid_g: 255, sky_mid_b: 96, sky_bottom_r: 64, sky_bottom_g: 255, sky_bottom_b: 255, sky_amount: 0.4,
+    vignette: 0, rays: 0.5, rays_angle: 15, prism: 0.85,
+    actor_strength: 0.5
+  },
   nightmare: {
     brightness: 0.48, saturate: 0.25, contrast: 1.3, hue: 0, r: 26, g: 13, b: 20, tint_amount: 0.3,
     shadow_r: 30, shadow_g: 0, shadow_b: 10, shadow_amount: 0.35, highlight_r: 170, highlight_g: 140, highlight_b: 150, highlight_amount: 0.15,

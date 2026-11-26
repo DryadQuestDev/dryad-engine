@@ -5,12 +5,19 @@ import { DungeonEncounter } from "./dungeonEncounter";
 import { DungeonRoom } from "./dungeonRoom";
 import { Game } from "../../game";
 import { DungeonEvent } from "./dungeonEvent";
+import type { DungeonType } from "../../../schemas/dungeonConfigSchema";
 
 export class Dungeon {
 
     // config
     public id!: string;
-    public dungeon_type!: 'map' | 'screen' | 'text';
+    public dungeon_type!: DungeonType;
+    // Travel dungeons: how far the travel map zooms in on a spot that lists several rooms, and where
+    // the people of a room stand when their location names no slot.
+    public map_zoom: number = 2.3;
+    public resident_slots: string[] = [];
+    // Where the first party member stands in every room while no scene runs. Empty = not shown.
+    public player_slot: string = '';
     public image!: string;
     public image_scaling!: number;
 
@@ -45,6 +52,11 @@ export class Dungeon {
     // each choice was redirected to, plus the raw pool ref and whether it was a loot or trade
     // action. Consumers instantiate these without re-scanning the parsed content.
     public pooledInventories: { id: string; pool: string; type: 'loot' | 'trade'; title?: string }[] = [];
+
+    /** One room's picture fills the view: a screen dungeon, or a travel dungeon's room. */
+    public get isScreenLike(): boolean {
+        return this.dungeon_type === 'screen' || this.dungeon_type === 'travel';
+    }
 
     public getRoomById(id: string): DungeonRoom | null {
         if (!id) {

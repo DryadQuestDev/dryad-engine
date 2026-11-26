@@ -7,8 +7,8 @@ import { useLazyMount } from './useLazyMount';
 import { measureOffsetTop } from './textareaMeasure';
 import type { RevealRequest } from './reveal';
 import type { IssueRange } from './issueSeverity';
-import type { AssistMode } from '../../../../utility/dungeonEditor/assist';
-import { useContentAssist } from './useContentAssist';
+import type { AssistMode, ContentLink } from '../../../../utility/dungeonEditor/assist';
+import { useContentAssist, useContentLinks } from './useContentAssist';
 import {
   HL_BG, HL_COLORS, modelToInnerOffset, parseModelValue, serializeModelValue, shiftHighlight,
   type Highlight, type HighlightColor,
@@ -272,6 +272,12 @@ const STYLE_CHOICE = `color:var(--editor-ink-red);${FAUX_BOLD}`;
 // A name tag: a tinted chip, padded by a spread shadow so no glyph moves.
 const SPEAKER_TINT = 'color-mix(in srgb, var(--editor-ink-pink) 14%, transparent)';
 const STYLE_SPEAKER = `color:var(--editor-ink-pink);background:${SPEAKER_TINT};box-shadow:0 0 0 2px ${SPEAKER_TINT};border-radius:3px;${FAUX_BOLD}`;
+// A scene, anchor, room or template a click opens: a link-blue chip, underlined.
+const LINK_TINT = 'color-mix(in srgb, var(--editor-ink-blue) 18%, transparent)';
+const STYLE_LINK = `background:${LINK_TINT};box-shadow:0 0 0 2px ${LINK_TINT};border-radius:3px;text-decoration:underline;text-decoration-color:color-mix(in srgb, var(--editor-ink-blue) 60%, transparent);text-underline-offset:2px`;
+// Any other entry a click opens (an asset, item, record…): a tint of the ink it sits in.
+const ENTRY_TINT = 'color-mix(in srgb, currentColor 13%, transparent)';
+const STYLE_ENTRY_LINK = `background:${ENTRY_TINT};box-shadow:0 0 0 2px ${ENTRY_TINT};border-radius:3px`;
 const STYLE_SEARCH = 'background:#fff59d;color:#000';
 const STYLE_INITIAL = `color:#a100ff;${FAUX_BOLD}`;
 const STYLE_ALTERED = `color:#c95500;${FAUX_BOLD}`;
@@ -279,6 +285,9 @@ const STYLE_ALTERED = `color:#c95500;${FAUX_BOLD}`;
 // to the textarea's.
 const STYLE_ISSUE = 'text-decoration:underline wavy #d32f2f;text-decoration-skip-ink:none;background:rgba(211,47,47,0.14)';
 const STYLE_WARNING = 'text-decoration:underline wavy #d99a00;text-decoration-skip-ink:none;background:rgba(232,165,0,0.16)';
+
+const LINK_MARK: Record<ContentLink['kind'], number> = { block: 1, character: 2, entry: 3 };
+const LINK_STYLES = ['', STYLE_LINK, STYLE_SPEAKER, STYLE_ENTRY_LINK];
 
 function escHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -289,9 +298,11 @@ function renderOverlay(
   hls: Highlight[],
   issues: IssueRange[],
   flash: [number, number] | null,
+  links: ContentLink[],
 ): string {
   if (!text) return '';
   const len = text.length;
+  const linkMark = new Uint8Array(len);
   const tokenStyle: Array<string | null> = new Array(len).fill(null);
   const emStyle: Array<string | null> = new Array(len).fill(null);
   const strongStyle: Array<string | null> = new Array(len).fill(null);
@@ -343,6 +354,13 @@ function renderOverlay(
   setTok(STYLE_COMMENT, findCommentRanges(text));
   setTok(STYLE_SPEAKER, findSpeakerRanges(text));
 
+  // 0 = plain, 1 = a dungeon block (scene, anchor, room, template), 2 = character (a name tag), 3 = any
+  // other entry. A speaker tag is a name tag already: one chip over `id:`, not a second one inside it.
+  for (const { start, end, kind } of links) {
+    if (kind === 'character' && tokenStyle[start] === STYLE_SPEAKER) continue;
+    linkMark.fill(LINK_MARK[kind], Math.max(start, 0), Math.min(end, len));
+  }
+
   const sq = dungeonSearchQuery.value.trim();
   if (sq) setTok(STYLE_SEARCH, findSearchRanges(text, sq));
   const sf = dungeonStructuredFilter.value;
@@ -374,8 +392,10 @@ function renderOverlay(
     const h = hlBg[i];
     const im = issueMark[i];
     const fm = flashMark[i];
+    const lm = linkMark[i];
     let j = i + 1;
     while (j < len
+      && linkMark[j] === lm
       && tokenStyle[j] === t
       && emStyle[j] === eS
       && strongStyle[j] === sS
@@ -389,6 +409,7 @@ function renderOverlay(
     if (t) parts.push(t);
     if (eS && !t) parts.push(eS);  // token color wins over emphasis color
     if (sS && !t) parts.push(sS);  // token bold wins; emph bold otherwise
+    if (lm) parts.push(LINK_STYLES[lm]);
     if (h) parts.push(`background-color:${h}`);
     if (im) parts.push(im === 2 ? STYLE_WARNING : STYLE_ISSUE);
     // Search chunks carry a real class so the popup's match counter and
@@ -458,7 +479,7 @@ const flashRange = ref<[number, number] | null>(null);
 let flashTimer: number | null = null;
 
 const overlayHtml = computed(() =>
-  renderOverlay(innerText.value, highlights.value, innerIssueRanges.value, flashRange.value),
+  renderOverlay(innerText.value, highlights.value, innerIssueRanges.value, flashRange.value, contentLinks.value),
 );
 
 // =====================================================================
@@ -470,6 +491,9 @@ const taRef = ref<HTMLTextAreaElement | null>(null);
 const overlayRef = ref<HTMLPreElement | null>(null);
 
 const { isActive, activate } = useLazyMount(hostRef);
+
+// Scene ids, anchors and characters that a click opens, painted as links (the textarea exists once active).
+const contentLinks = useContentLinks(taRef, () => innerText.value, () => props.assist);
 
 // Put the caret on a lint range, flash it, and scroll its line into view.
 // The textarea is sized to its content (no inner scrolling), so the scroll
@@ -578,7 +602,7 @@ function syncScroll() {
 // Floating selection toolbar (manual highlight + bold/italic wrap)
 // =====================================================================
 
-useContentAssist(taRef, () => props.assist);
+useContentAssist(taRef, () => props.assist, undefined, contentLinks);
 
 const floatingRef = ref<HTMLElement | null>(null);
 const showToolbar = ref(false);

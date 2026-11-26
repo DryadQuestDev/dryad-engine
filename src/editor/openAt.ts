@@ -23,14 +23,18 @@ export async function openPlaceFromGame(): Promise<void> {
   }
   if (!marker?.dungeonId) return;
   const editor = Editor.getInstance();
-  if (marker.gameId && marker.gameId !== editor.selectedGame) {
-    if (!editor.games.some(g => g.id === marker.gameId)) return;
-    await editor.setGame(marker.gameId);
-    if (editor.selectedGame !== marker.gameId) return;
-  }
-  editor.state.selectedSubTabs['dungeons'] = 'content';
-  await editor.setDungeon(marker.dungeonId, true);
-  await editor.setMainTab('dungeons');
+  const opened = await editor.history.track(async () => {
+    if (marker.gameId && marker.gameId !== editor.selectedGame) {
+      if (!editor.games.some(g => g.id === marker.gameId)) return false;
+      await editor.setGame(marker.gameId);
+      if (editor.selectedGame !== marker.gameId) return false;
+    }
+    editor.state.selectedSubTabs['dungeons'] = 'content';
+    await editor.setDungeon(marker.dungeonId!, true);
+    await editor.setMainTab('dungeons');
+    return true;
+  });
+  if (!opened) return;
   // Only now: each load above rebuilds the content editor's cards, which would drop the landing.
   pendingPlace.value = { dungeonId: marker.dungeonId, sceneId: marker.sceneId ?? null, roomId: marker.roomId ?? null };
 }

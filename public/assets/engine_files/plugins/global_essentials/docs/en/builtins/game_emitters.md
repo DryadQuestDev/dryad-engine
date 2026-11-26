@@ -177,6 +177,8 @@ game.on("dungeon_enter_after", (dungeonId, roomId) => {
 
 Triggered before entering a room. Return `false` to abort entering the room.
 
+On an entry into another dungeon it fires before the dungeon is switched, so a refusal leaves the player where they were.
+
 **Parameters:**
 - `roomId` - The ID of the room being entered
 - `dungeonId` - The ID of the dungeon containing the room
@@ -225,6 +227,38 @@ Triggered after entering a room.
 ```js
 game.on("room_enter_after", (roomId, dungeonId) => {
   game.setFlag("last_room", roomId);
+});
+```
+
+### travel_before
+
+Triggered when the player picks a room on a travel map or a room bar, after the room's own lock passed and before anything moves. Return `false` to refuse the travel.
+
+**Parameters:**
+- `room` - The room picked, as `dungeon_id.room_id`
+
+```js
+game.on("travel_before", (room) => {
+  if (game.getFlag("curfew")) {
+    game.showNotification("The doors are barred for the night.");
+    return false;
+  }
+});
+```
+
+### actor_click
+
+Triggered when a character standing in the room (one whose `location` is this room) is clicked while no scene is running. Return `false` to handle the click yourself: the scene of the character's `dialogue` trait does not play. See ->characters.people_in_rooms.
+
+**Parameters:**
+- `character` - The character clicked
+
+```js
+game.on("actor_click", (character) => {
+  if (character.id === "guard" && game.getFlag("wanted")) {
+    game.playScene("town.gate.arrest");
+    return false;
+  }
 });
 ```
 
@@ -371,20 +405,52 @@ game.on("flow_advance_before", (actions) => {
 });
 ```
 
-### event_end
+### event_exit_before
 
-Triggered when an event/dialogue ends.
+Triggered when an event is about to end, before the engine clears anything: its actors and assets are still on stage. An event is the whole flow in the dialogue box, from the scene that opens it through every paragraph and `{scene}` jump; `scene_play_*` fire per paragraph inside it. Args: `(skipEvents)`. Return `false` to cancel the exit. An event torn down another way, such as an `{enter}` from inside it, fires this too, but that teardown cannot be cancelled.
+
+| Fires on | Can cancel |
+|----------|------------|
+| Last paragraph, `{exit: true}`, `game.exitEvent()`, a battle ending its cutaway | yes |
+| `{enter: "room"}` from inside the event | no |
+| A replay closing | no |
 
 **Use cases:**
-- Reset character states after dialogue
-- Re-enable UI after cutscenes
-- Clean up temporary assets
+- Read the cast on stage one last time
+- Hold the exit to play a close animation first
 
 ```js
-game.on("event_end", () => {
-  // Reset character mood to normal after each event
-  let riko = game.getCharacter("riko");
-  riko.setAttribute("mood", "normal");
+// the high order runs after anything that might cancel the exit
+game.on("event_exit_before", () => {
+  for (const actor of game.getActors()) actor.setAttribute("face", "normal");
+}, 9999);
+```
+
+### event_exit_after
+
+Triggered once an event has ended, however it ended (last paragraph, `{exit}`, `{enter}`, a battle, a replay closing), after the engine has cleared its stage. A replay closing is the exception: it returns to the gallery with the stage still up. Every exit that fired `event_exit_before` and was not cancelled gets exactly one. Args: `(sceneId)`, the paragraph that was on screen (`''` when the exit had no event open). Not cancellable.
+
+**Use cases:**
+- Undo looks, poses and fluids the event gave a character
+- Clear state that only lasts for the event
+
+```js
+game.on("event_exit_after", () => {
+  game.getCharacter("riko")?.setAttribute("mood", "normal");
+});
+```
+
+### event_idle
+
+Triggered whenever the dialogue box has just been reset and nothing is playing: after an event ends (right after `event_exit_after`) and on every map move between rooms, event or not. Not triggered when a replay closes.
+
+**Use cases:**
+- Start a follow-up event once the player is free
+- Show a tutorial that waited for the box to clear
+
+```js
+game.on("event_idle", () => {
+  if (game.getFlag("birth_due")) game.playScene("birth");
 });
 ```
 

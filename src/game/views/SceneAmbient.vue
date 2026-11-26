@@ -241,7 +241,7 @@ function resize() {
   if (kind) populate({ kind, density: game.dungeonSystem.sceneAmbient.value?.density ?? 1 });
 }
 
-// Visual effects: Reduced skips the particles: they redraw a full-screen canvas every frame.
+// Graphics at Medium or Low skips the particles: they redraw a full-screen canvas every frame.
 const shownAmbient = computed(() => Global.getInstance().reducedEffects ? null : game.dungeonSystem.sceneAmbient.value);
 
 onMounted(() => {

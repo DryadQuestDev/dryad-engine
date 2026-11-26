@@ -117,13 +117,15 @@ Continuous looping animations while the character is displayed.
 | Category | Options |
 |----------|---------|
 | Movement | `float`, `bounce`, `hop`, `pan`, `shake`, `shimmy` |
-| Rotation | `sway`, `rock`, `rotate`, `nod`, `lean`, `wiggle` |
+| Rotation | `sway`, `rock`, `rotate`, `nod`, `lean`, `wiggle`, `tipsy` |
 | Scale | `pulse`, `breathe` |
 | Visual | `blink`, `glow`, `jitter`, `glitch` |
 | Combined | `wave` |
 | Pose | `slumped` — sinks and sags, then breathes heavily; stays until the idle changes |
 
 Switching idles eases through the rest pose instead of snapping, so a `slumped` actor sinks down and rises back up.
+
+`tipsy` is a rocking sway that pivots on the feet. Unlike `sway` it moves the art wrapper, not the art itself, so it also plays in battles, where the lunge and hit animations own the art.
 
 **Example - Floating character:**
 
@@ -166,6 +168,9 @@ Play once, then the actor returns to rest; the idle loop keeps running underneat
 | `nod` | Dips down and back — agreement |
 | `bounce` | Squash and stretch — playful emphasis |
 | `flash` | Quick red wash on this actor only — taking a hit |
+| `tumble` | Drops into place from just above, rocking, and bounces to rest — landing, falling into place |
+| `flicker` | Wavers half-transparent in two soft dips and comes back solid — a mirage, an illusion |
+| `stretch` | Rises tall and settles back slowly — stretching, yawning |
 
 `lunge`, `recoil` and `hurt` read the actor's side of the stage, so the same word points the right way on either side: a lunge goes toward the center, a recoil away from it. `facing` aims them at someone else instead, a character on stage or `left` / `right`: a lunge goes toward it, a recoil away from it. `intensity` (default 1) and `duration` (seconds) tune any of them. In `actor` props they are `anim_facing`, `anim_intensity` and `anim_duration`.
 
@@ -174,6 +179,14 @@ Play once, then the actor returns to rest; the idle loop keeps running underneat
 {actor: "chimera(anim=lunge)"}                      // an actor already on stage
 {animate: "chimera lunge, mc recoil(intensity=1.3)"} // several at once
 {animate: "mc lunge(facing=bram), bram hurt(facing=mc)"} // aimed at each other
+```
+
+### Teleporting
+
+Moving an actor to another slot glides it there. `move=blink` on the move makes it vanish where it stands and appear at the new slot instead. Like a one-shot it is never saved, and it only affects that one move.
+
+```javascript
+{actor: "cheshire->right(move=blink)"}   // gone in a blink, back on the right
 ```
 
 ---
@@ -198,6 +211,7 @@ Use `character_render` to dynamically modify `character.renderedLayers` before d
 | Add with animation | `{actor: "my_character->my_slot(enter=fade)"}` |
 | Remove character | `{actor: "!my_character"}` |
 | Move to new slot | `{actor: "my_character->other_slot"}` |
+| Teleport to new slot | `{actor: "my_character->other_slot(move=blink)"}` |
 | Update properties | `{actor: "my_character(alpha=0.5)"}` |
 | Flip horizontally | Set `mirror: true` on slot |
 | Skip the scene grade (a glowing ghost) | `{actor: "my_character->my_slot(grade=false)"}` |

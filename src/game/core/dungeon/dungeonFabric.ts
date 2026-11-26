@@ -5,7 +5,7 @@ import { Game } from "../../../game/game";
 import { DungeonLine } from "../../systems/dungeonSystem";
 import { DungeonRoom } from "./dungeonRoom";
 import { DungeonEncounter } from "./dungeonEncounter";
-import { DungeonConfigObject } from "../../../schemas/dungeonConfigSchema";
+import { DungeonConfigObject, type DungeonType } from "../../../schemas/dungeonConfigSchema";
 import { getImageDimensions } from "../../../utility/functions";
 import { DungeonEncounterObject } from "../../../schemas/dungeonEncounterSchema";
 import { DungeonEvent } from "./dungeonEvent";
@@ -33,7 +33,14 @@ export class DungeonFabric {
         // set dungeon config
         this.dungeonConfig = this.dungeonLines.get('_config_')?.params as DungeonConfigParsed;
 
-        dungeon.dungeon_type = this.dungeonConfig.dungeon_type as 'map' | 'screen' || 'map';
+        dungeon.dungeon_type = (this.dungeonConfig.dungeon_type as DungeonType) || 'map';
+        dungeon.map_zoom = this.dungeonConfig.map_zoom || 2.3;
+        dungeon.resident_slots = (this.dungeonConfig.resident_slots || []).map(entry => entry?.slot).filter((slot): slot is string => !!slot);
+        dungeon.player_slot = this.dungeonConfig.player_slot || '';
+        // Room pictures were measured when the content was parsed: a room is laid out at once.
+        for (const [image, size] of Object.entries(this.dungeonConfig.picture_sizes ?? {})) {
+            game.dungeonSystem.screenPictureSizes.set(image, size);
+        }
         dungeon.image = this.dungeonConfig.image || '';
         dungeon.image_scaling = this.dungeonConfig.image_scaling || 1;
 
@@ -116,6 +123,8 @@ export class DungeonFabric {
             // create room
             let room = new DungeonRoom();
             room.id = roomObject.id;
+            room.name = roomObject.name || '';
+            room.travelTo = (roomObject.travel_to || []).filter(Boolean);
             room.x = roomObject.x ?? 0;
             room.y = roomObject.y ?? 0;
             room.setXY(room.x, room.y, this.dungeonConfig?.padding || 0);
@@ -188,6 +197,7 @@ export class DungeonFabric {
             encounter.z = encounterObject.z ?? 25;
             encounter.scale = encounterObject.scale ?? 1;
             encounter.rotation = encounterObject.rotation ?? 0;
+            encounter.cssClass = encounterObject.css_class ?? '';
             encounter.image = encounterObject.image ?? '';
             encounter.type = encounterObject.type ?? 'encounter';
             // Debug: console.warn(encounterObject.image);
@@ -213,7 +223,6 @@ export class DungeonFabric {
                     const quantity = encounterObject.collect_quantity ?? 1;
                     encounter.collectSpec = collectItem + (quantity > 1 ? '#' + quantity : '');
                     encounter.regrowTurns = encounterObject.regrow ?? 0;
-                    encounter.collectClue = !!encounterObject.collect_clue;
                 } else if (!encounterObject.collect_pool) {
                     gameLogger.error(`Collectable encounter "${encounterObject.id}" in dungeon "${dungeon.id}" has no collect_item — treating it as a plain encounter.`);
                 }
@@ -238,7 +247,8 @@ export class DungeonFabric {
             switch (firstChar) {
                 case '#': {
                     // events
-                    if (params && (params.if || params.ifOr)) {
+                    // a talk event waits for a click on its character, not for the room
+                    if (params && (params.if || params.ifOr) && !params.talk) {
                         let roomIds: string[] = [];
                         let repeatable = params.repeat || false;
                         let mainRoom = parts[0].substring(1);
@@ -359,6 +369,8 @@ export class DungeonFabric {
 
         for (let [id, room] of dungeon.rooms) {
             if (!room.descriptionEncounter) {
+                // an empty room only leads to others: the player is never in it, so it has nothing to describe
+                if (room.travelTo.length) continue;
                 gameLogger.error(`Room '${id}' in dungeon '${dungeon.id}' has no entry in content document. Synchronize content in the editor via Dungeons -> Config.`);
                 continue;
             }
@@ -420,15 +432,12 @@ export class DungeonFabric {
             encounter.usesItemIcon = true;
         }
 
-        // The author may have written their own {collect: ...} choice for a custom label.
+        // The author may have written their own {collect: ...} choice, for a custom label or a mark.
         let hasCollectChoice = encounter.choices.some(choice => choice.params && choice.params.collect);
         if (!hasCollectChoice) {
             let params: Record<string, any> = {
                 collect: { spec: encounter.collectSpec, encounter: encounterId },
             };
-            if (encounter.collectClue) {
-                params.clue = true;
-            }
             encounter.choices.push(game.logicSystem.createCustomChoice({
                 id: `!${encounterId}.collect`,
                 nameKey: 'collect',

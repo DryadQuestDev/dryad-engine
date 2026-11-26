@@ -1,0 +1,635 @@
+/* Fishing screen. Restyle it with the variables below from a game's own CSS. */
+:root {
+  --fishing-bobber-top: #e2412f;
+  --fishing-bobber-bottom: #f3efe6;
+  --fishing-rod: #6b4a2b;
+  --fishing-grip: #2d2219;
+  --fishing-line: rgba(240, 240, 230, 0.75);
+  --fishing-shadow: 4, 14, 24;
+  --fishing-shadow-big: 2, 8, 14;
+  --fishing-alert: #d9482b;
+  --fishing-accent: #ffd36b;
+  --fishing-panel: rgba(12, 16, 22, 0.93);
+  --fishing-tension: linear-gradient(90deg, #5fd38d 0, #a8d86a 45%, #e9c46a 70%, #e2412f 92%);
+  --fishing-area: #ffe27a;
+}
+
+.fishing-screen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #0d1a24;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: crosshair;
+  outline: none;
+  line-height: 1.3;
+  contain: layout paint;
+  font-family: inherit;
+}
+
+.fishing-bg {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.fishing-shadows,
+.fishing-drops {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.fishing-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.fishing-area {
+  fill: rgba(255, 226, 122, 0.06);
+  stroke: var(--fishing-area);
+  stroke-dasharray: 6 5;
+  stroke-width: 1.5;
+  opacity: 0.8;
+}
+
+.fishing-rod {
+  fill: none;
+  stroke: var(--fishing-rod);
+  stroke-linecap: round;
+}
+
+.fishing-grip {
+  fill: none;
+  stroke: var(--fishing-grip);
+  stroke-linecap: round;
+}
+
+.fishing-line {
+  fill: none;
+  stroke: var(--fishing-line);
+  stroke-width: 1.2;
+}
+
+/* A game's own rod picture (Config: rod_image), turned and scaled about its butt each frame. */
+.fishing-rod-img {
+  position: absolute;
+  max-width: none;
+  transform-origin: 100% 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+}
+
+.fishing-rod-img.shake {
+  animation: fishingRodImg 0.07s linear infinite;
+}
+
+@keyframes fishingRodImg {
+  0% { translate: 0 0; }
+  50% { translate: 1.5px -1px; }
+  100% { translate: -1px 1px; }
+}
+
+.reduced-effects .fishing-rod-img {
+  filter: none;
+}
+
+.fishing-rod-group.shake {
+  animation: fishingRod 0.07s linear infinite;
+}
+
+@keyframes fishingRod {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(1.5px, -1px); }
+  100% { transform: translate(-1px, 1px); }
+}
+
+/* ── shadows ── */
+.fishing-shadow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--len);
+  height: calc(var(--len) * 0.36);
+  margin: calc(var(--len) * -0.18) 0 0 calc(var(--len) * -0.5);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.fishing-shadow i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(var(--fishing-shadow), 0.88), rgba(var(--fishing-shadow), 0.62) 50%, rgba(var(--fishing-shadow), 0));
+}
+
+.fishing-shadow::after {
+  content: "";
+  position: absolute;
+  left: -24%;
+  top: 20%;
+  width: 32%;
+  height: 60%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(var(--fishing-shadow), 0.75), rgba(var(--fishing-shadow), 0));
+  transform-origin: 100% 50%;
+  animation: fishingTail 0.45s ease-in-out infinite alternate;
+}
+
+.fishing-shadow.big i {
+  background: radial-gradient(closest-side, rgba(var(--fishing-shadow-big), 0.92), rgba(var(--fishing-shadow-big), 0.7) 50%, rgba(var(--fishing-shadow-big), 0));
+}
+
+.fishing-shadow.shiver {
+  animation: fishingShiver 0.08s linear infinite;
+}
+
+.minimal-effects .fishing-shadow::after {
+  animation: none;
+}
+
+@keyframes fishingTail {
+  from { transform: rotate(-22deg); }
+  to { transform: rotate(22deg); }
+}
+
+@keyframes fishingShiver {
+  0% { margin-top: calc(var(--len) * -0.18 - 1px); }
+  50% { margin-top: calc(var(--len) * -0.18 + 1px); }
+  100% { margin-top: calc(var(--len) * -0.18 - 1px); }
+}
+
+/* ── bobber ── */
+.fishing-bob {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1em;
+  height: 1em;
+  margin: -0.5em 0 0 -0.5em;
+  pointer-events: none;
+  display: none;
+}
+
+.fishing-bob i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: linear-gradient(var(--fishing-bobber-top) 0 50%, var(--fishing-bobber-bottom) 50%);
+  box-shadow: 0 0 0 1px #0007, 0 2px 3px #0006;
+  transition: transform 0.12s, opacity 0.12s;
+}
+
+/* A game's own bobber picture (Config: bobber_image), centred on the water point like the drawn one. */
+.fishing-bob img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: var(--fishing-bobber-image-height, 1.9em);
+  width: auto;
+  max-width: none;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.4));
+  transition: transform 0.12s, opacity 0.12s;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.reduced-effects .fishing-bob img { filter: none; }
+
+.fishing-bob::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 70%;
+  width: 2.6em;
+  height: 0.9em;
+  margin: -0.45em 0 0 -1.3em;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.fishing-bob.float::before { animation: fishingRipple 1.6s ease-out infinite; }
+.fishing-bob.dip i { transform: translateY(0.32em) scale(0.85); }
+.fishing-bob.sunk i { transform: translateY(0.55em) scale(0.55); opacity: 0.3; }
+.fishing-bob.dip img { transform: translate(-50%, -50%) translateY(0.32em) scale(0.85); }
+.fishing-bob.sunk img { transform: translate(-50%, -50%) translateY(0.55em) scale(0.55); opacity: 0.3; }
+.fishing-bob.sunk::before { animation: fishingRipple 0.5s ease-out infinite; }
+
+@keyframes fishingRipple {
+  0% { opacity: 0.9; transform: scale(0.3); }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+
+.fishing-drop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0.32em;
+  height: 0.32em;
+  margin: -0.16em 0 0 -0.16em;
+  border-radius: 50%;
+  background: #eaf6ff;
+  pointer-events: none;
+  animation: fishingDrop 0.55s ease-out forwards;
+}
+
+@keyframes fishingDrop {
+  0% { transform: translate(0, 0); opacity: 1; }
+  60% { transform: translate(var(--dx), var(--dy)); opacity: 0.9; }
+  100% { transform: translate(calc(var(--dx) * 1.3), calc(var(--dy) * -0.2 + 0.8em)); opacity: 0; }
+}
+
+/* The move to make, beside the bobber: Tap! on the bite, Hold while reeling, Let go! on a thrash. */
+.fishing-cue {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.fishing-cue span {
+  display: inline-block;
+  padding: 0.15em 0.6em;
+  border-radius: 1em;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.fishing-cue.tap span {
+  background: var(--fishing-accent);
+  color: #1b1405;
+  text-shadow: none;
+  animation: fishingCuePulse 0.28s ease-in-out infinite alternate;
+}
+
+.fishing-cue.warn span {
+  background: var(--fishing-alert);
+  animation: fishingCuePulse 0.28s ease-in-out infinite alternate;
+}
+
+@keyframes fishingCuePulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.12); }
+}
+
+/* ── HUD ── */
+.fishing-ui {
+  position: absolute;
+  pointer-events: auto;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 2em;
+  padding: 0.45em 0.7em;
+  backdrop-filter: blur(6px);
+}
+
+.fishing-ui:hover {
+  background: rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.reduced-effects .fishing-ui { backdrop-filter: none; }
+
+/* Past the engine's top-left UI tray (menu buttons and party portraits), as the battle log sits. */
+.fishing-leave {
+  left: calc(var(--ui-tray-reserved-left, 120px) + 10px);
+  top: 0.6em;
+}
+
+/* Top right: the fish the spot has left (dim = used) and the bait carried. */
+.fishing-counters {
+  position: absolute;
+  right: 0.6em;
+  top: 0.6em;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35em;
+  pointer-events: none;
+}
+
+.fishing-count {
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 2em;
+  padding: 0.35em 0.7em;
+  white-space: nowrap;
+}
+
+.fishing-count-fish {
+  display: inline-block;
+  width: 1.35em;
+  height: 1.35em;
+  background-color: var(--fishing-accent);
+  -webkit-mask: url('assets/engine_assets/plugins/fishing/fish.svg') center / contain no-repeat;
+  mask: url('assets/engine_assets/plugins/fishing/fish.svg') center / contain no-repeat;
+}
+
+.fishing-count-fish.used {
+  background-color: rgba(255, 255, 255, 0.28);
+}
+
+.fishing-bait img {
+  width: 1.4em;
+  height: 1.4em;
+  object-fit: contain;
+}
+
+.fishing-bait.low span {
+  color: var(--fishing-alert);
+  font-weight: 700;
+}
+
+.fishing-hint {
+  position: absolute;
+  left: 50%;
+  top: 0.6em;
+  transform: translateX(-50%);
+  max-width: 60%;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  padding: 0.4em 1em;
+  border-radius: 2em;
+  font-weight: 600;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+.fishing-hint.now {
+  background: var(--fishing-alert);
+  animation: fishingPulse 0.28s ease-in-out infinite alternate;
+}
+
+@keyframes fishingPulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.08); }
+}
+
+.fishing-tension {
+  position: absolute;
+  left: 50%;
+  top: 3.2em;
+  width: 36%;
+  height: 0.85em;
+  transform: translateX(-50%);
+  border-radius: 1em;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.fishing-tension-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 1em;
+  background: var(--fishing-tension);
+  clip-path: inset(0 100% 0 0);
+}
+
+.fishing-tension.danger {
+  box-shadow: 0 0 0 2px var(--fishing-alert), 0 0 12px var(--fishing-alert);
+}
+
+/* ── cards ── */
+.fishing-card {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  transform: translate(-50%, -50%) scale(0.85);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--fishing-panel);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0.8em;
+  padding: 0.9em 1.3em;
+  text-align: center;
+  min-width: 12em;
+  max-width: 80%;
+  color: #fff;
+  transition: opacity 0.18s, transform 0.18s;
+  box-shadow: 0 8px 30px #000a;
+}
+
+.fishing-card.on {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* The catch: the engine's own item card is the card, with New! above it and a line under it. */
+.fishing-card.catch {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  max-width: 90%;
+}
+
+.fishing-card .fishing-card-item {
+  width: min(350px, 90vw);
+  margin: 0.35em auto 0;
+  text-align: left;
+  font-size: 14px;
+}
+
+.fishing-card.catch .fishing-card-sub {
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+}
+
+.fishing-card-new {
+  display: inline-block;
+  margin-top: 0.25em;
+  padding: 0.1em 0.55em;
+  border-radius: 1em;
+  background: var(--fishing-accent);
+  color: #1b1405;
+  font-size: 0.8em;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.fishing-card-sub {
+  font-size: 0.85em;
+  color: #aeb7c3;
+  margin-top: 0.4em;
+}
+
+.fishing-card-title {
+  font-size: 1.15em;
+  font-weight: 700;
+  margin-bottom: 0.2em;
+}
+
+.fishing-card-row {
+  display: flex;
+  gap: 0.4em;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin: 0.5em 0;
+}
+
+/* The card lets taps through to the screen (they move the session on); the slots take the pointer
+   so their item cards show on hover and pin on a tap. */
+.fishing-card-items {
+  pointer-events: auto;
+}
+
+/* Engine item slots size themselves to their container — give them one. */
+.fishing-card-items .item-slot-wrapper {
+  width: 3em;
+  height: 3em;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.fishing-card .fishing-card-close {
+  position: static;
+  margin-top: 0.6em;
+  padding: 0.5em 1.4em;
+}
+
+/* ── the Fish choice ──
+   The fish on a hook before a {fish} choice's label: a mask painted in the text colour, so it follows
+   the choice's own state (normal, hover, visited, locked). The row carries `.fishing-choice`; style
+   `.choice-list .choice.fishing-choice` to tint the whole option, or hide `.fishing-badge` to drop the
+   icon. The outer `.fishing-badge` is unmasked, so its ::before/::after can wrap the icon. */
+.fishing-icon {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.15em;
+  background-color: currentColor;
+  -webkit-mask: url('assets/engine_assets/plugins/fishing/fishing.svg') center / contain no-repeat;
+  mask: url('assets/engine_assets/plugins/fishing/fishing.svg') center / contain no-repeat;
+}
+
+/* ── debug tab ── */
+.fishing-debug {
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fishing-debug h4 {
+  margin: 6px 0 0;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fishing-debug-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.fishing-debug-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fishing-debug-table td {
+  padding: 3px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fishing-debug-table td.bad {
+  color: #ff8a7a;
+}
+
+.fishing-debug-id {
+  opacity: 0.6;
+  font-size: 11px;
+}
+
+.fishing-debug-btns {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.fishing-debug button {
+  font-size: 11px;
+  padding: 1px 6px;
+  margin-left: 3px;
+  cursor: pointer;
+}
+
+.fishing-debug-empty {
+  opacity: 0.7;
+  margin: 0;
+}
+
+.fishing-debug-row {
+  align-items: center;
+}
+
+.fishing-debug-select {
+  font-size: 11px;
+  max-width: 100%;
+}
+
+.fishing-debug-why {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.fishing-debug-table td.fishing-debug-icon {
+  width: 30px;
+  padding: 1px 4px;
+}
+
+.fishing-debug-icon img {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.fishing-debug-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.25);
+}
+
+/* rarity tints readable on the panel's light and dark backgrounds */
+.fishing-debug-r-uncommon { color: #2f9e44; }
+.fishing-debug-r-rare { color: #1c7ed6; }
+.fishing-debug-r-epic { color: #9c36b5; }
+.fishing-debug-r-legendary { color: #e8590c; }
+
+.fishing-debug-caught {
+  margin: 0;
+  opacity: 0.7;
+  font-size: 11px;
+}

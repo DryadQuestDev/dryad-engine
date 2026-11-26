@@ -1,34 +1,33 @@
 <script setup lang="ts">
 import { Game } from '../../game';
-import { ref, computed } from 'vue';
-import Select from 'primevue/select';
-import { panelOverlayClass } from '../../../editor/editorTheme';
+import { ref, computed, watch } from 'vue';
 import InputText from 'primevue/inputtext';
 import Button from 'primevue/button';
 import FloatLabel from 'primevue/floatlabel';
 import InputNumber from 'primevue/inputnumber';
+import DebugPlacePicker from './DebugPlacePicker.vue';
+import type { DungeonRefParts } from '../../../utility/dungeonRef';
 
 const game = Game.getInstance();
-const currentDungeonId = game.dungeonSystem.currentDungeonId;
-const roomId = ref('');
 const newFlagId = ref('');
 const newFlagValue = ref<number | null>(null);
 
-const dungeons = computed(() => {
-  let dungeonOptions = Array.from(game.dungeonSystem.dungeonLines.keys()).map(dungeonId => ({ name: dungeonId, id: dungeonId }));
-
-  // Find and move the current dungeon to the top
-  const currentId = currentDungeonId.value;
-  if (currentId) {
-    const currentDungeonIndex = dungeonOptions.findIndex(d => d.id === currentId);
-    if (currentDungeonIndex > -1) {
-      const currentDungeon = dungeonOptions.splice(currentDungeonIndex, 1)[0];
-      currentDungeon.name += ' (current)';
-      dungeonOptions.unshift(currentDungeon);
-    }
-  }
-  return dungeonOptions;
+// Starts on the dungeon whose flags were open last, in the player's room when that is the dungeon they are in.
+const startDungeon = game.coreSystem.debugSettings.value.selected_dungeon || game.dungeonSystem.currentDungeonId.value || null;
+const place = ref<DungeonRefParts>({
+  dungeon: startDungeon,
+  room: startDungeon === game.dungeonSystem.currentDungeonId.value ? game.dungeonSystem.currentRoomId.value : null,
+  scene: null,
 });
+
+// The flags below are the picked dungeon's.
+watch(() => place.value.dungeon, (dungeon) => {
+  game.coreSystem.debugSettings.value.selected_dungeon = dungeon ?? undefined;
+}, { immediate: true });
+
+function enter() {
+  if (place.value.dungeon && place.value.room) game.dungeonSystem.enterDungeon(place.value.dungeon, place.value.room);
+}
 
 const selectedDungeonData = computed(() => {
   let selectedDungeonId = game.coreSystem.debugSettings.value.selected_dungeon;
@@ -62,20 +61,10 @@ const addNewFlag = () => {
     </div>
 
 
-    <Select v-model="game.coreSystem.debugSettings.value.selected_dungeon" filter optionLabel="name" optionValue="id"
-      :options="dungeons" placeholder="Select an option" class="w-full md:w-56" :overlayClass="panelOverlayClass" />
-    <div class="block">
-      <div class="mt-2">
-        <FloatLabel variant="on">
-          <InputText v-model="roomId" class="w-full md:w-56" />
-          <label for="room-id-input">Room ID</label>
-        </FloatLabel>
-      </div>
-      <div class="mt-2">
-        <Button label="Enter"
-          @click="game.dungeonSystem.enterDungeon(game.coreSystem.debugSettings.value.selected_dungeon!, roomId)"
-          :disabled="!game.coreSystem.debugSettings.value.selected_dungeon || !roomId" class="w-full md:w-56" />
-      </div>
+    <div class="enter-block">
+      <DebugPlacePicker v-model="place" kind="room" />
+      <Button label="Enter" @click="enter" :disabled="!place.dungeon || !place.room" class="enter-button"
+        v-tooltip.left="'Go to this room'" />
     </div>
 
     <div class="block" v-if="selectedDungeonData">
@@ -156,6 +145,16 @@ const addNewFlag = () => {
 
 .block {
   margin-top: 1rem;
+}
+
+.enter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.enter-button {
+  width: 100%;
 }
 
 .new-flag-form {

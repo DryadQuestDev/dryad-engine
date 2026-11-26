@@ -54,12 +54,13 @@ export async function hydrateAbilityPreview(): Promise<AbilityPreviewData> {
   const editor = Editor.getInstance();
   const game = Game.getInstance();
 
-  const [templates, definitions, stats, statuses, characterTemplates, groups, itemTemplates, skillSlots, locale] =
+  const [templates, definitions, stats, statuses, statusGroups, characterTemplates, groups, itemTemplates, skillSlots, locale] =
     await Promise.all([
       editor.loadFullData('ability_templates'),
       editor.loadFullData('ability_definitions'),
       editor.loadFullData('character_stats'),
       editor.loadFullData('character_statuses'),
+      editor.loadFullData('status_groups'),
       editor.loadFullData('character_templates'),
       editor.loadFullData('ability_groups'),
       editor.loadFullData('item_templates'),
@@ -75,6 +76,7 @@ export async function hydrateAbilityPreview(): Promise<AbilityPreviewData> {
   // preview shows everything — same as the game's own dev view (e.g. hidden passive_*
   // stats on a status must be visible to the author).
   game.characterSystem.statsVisibleMap = game.characterSystem.statsMap;
+  game.characterSystem.statusGroupsMap = toMap(statusGroups);
   game.coreSystem.localeMap = toMap(locale);
 
   // getData() throws on unregistered paths, and the description builders reach
@@ -85,6 +87,7 @@ export async function hydrateAbilityPreview(): Promise<AbilityPreviewData> {
   registry.set('character_stats', toMap(stats));
   registry.set('character_stats_visible', game.characterSystem.statsVisibleMap);
   registry.set('character_statuses', toMap(statuses));
+  registry.set('status_groups', game.characterSystem.statusGroupsMap);
   registry.set('character_templates', toMap(characterTemplates));
   registry.set('ability_groups', toMap(groups));
   registry.set('item_templates', toMap(itemTemplates));

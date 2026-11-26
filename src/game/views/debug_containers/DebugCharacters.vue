@@ -326,6 +326,10 @@ function overrideNote(character: Character, field: 'attributes' | 'traits', key:
   return source ? `shows ${text} · from ${statusLabel(character, source.id)}` : `shows ${text}`;
 }
 
+// A stat only scripts raise (a corruption meter) is on neither the template nor any status until
+// something writes it, so listing only carried stats would leave no row to set it from.
+const hideUnsetStats = useStorage('debug-characters-hide-unset-stats', false);
+
 const attributeRows = computed<FieldRow[]>(() => {
   const character = debugCharacter.value;
   if (!character) return [];
@@ -355,13 +359,12 @@ const statRows = computed<FieldRow[]>(() => {
   const character = debugCharacter.value;
   if (!character) return [];
   const core = character.getCoreStatus();
-  return characterStatKeys.value.map(key => {
-    const value = core.stats[key] ?? 0;
+  const keys = hideUnsetStats.value ? characterStatKeys.value : byOrder([...game.characterSystem.statsMap.keys()], game.characterSystem.statsMap);
+  return keys.map(key => {
+    const value = core.stats[key] ?? null;
     const total = character.getStat(key);
-    return {
-      kind: 'stat', key, value, editor: 'number', note: total !== value ? `total ${total} with statuses` : undefined,
-      written: writtenTag(character, 'stat', key),
-    };
+    const note = total !== (value ?? 0) ? `total ${total} with statuses` : undefined;
+    return { kind: 'stat', key, value, editor: 'number', note, written: writtenTag(character, 'stat', key) };
   });
 });
 
@@ -373,7 +376,7 @@ const resourceRows = computed<FieldRow[]>(() => {
     .map(key => ({ kind: 'resource', key, value: character.getResource(key), editor: 'number', max: character.getStat(key) }));
 });
 
-const TEXT_TRAITS = ['string', 'textarea', 'color', 'image', 'video', 'htmlarea', 'chooseOne'];
+const TEXT_TRAITS = ['string', 'textarea', 'color', 'image', 'video', 'htmlarea', 'chooseOne', 'dungeonRoom', 'dungeonScene'];
 
 const traitRows = computed<FieldRow[]>(() => {
   const character = debugCharacter.value;
@@ -600,6 +603,9 @@ watch(debugId, () => { addingStatus.value = false; });
       </div>
 
       <InputText v-model="fieldSearch" placeholder="Search fields and statuses" class="filter-search inspect-search" />
+      <label class="hide-unset">
+        <input v-model="hideUnsetStats" type="checkbox" /> Hide unset stats
+      </label>
 
       <template v-for="section in fieldSections" :key="section.title">
         <section v-if="section.rows.length" class="field-section">
@@ -728,6 +734,15 @@ watch(debugId, () => { addingStatus.value = false; });
 
 .inspect-search {
   margin-bottom: 0.25rem;
+}
+
+.hide-unset {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--editor-text-muted);
+  font-size: 0.9em;
+  cursor: pointer;
 }
 
 .filter-chips {

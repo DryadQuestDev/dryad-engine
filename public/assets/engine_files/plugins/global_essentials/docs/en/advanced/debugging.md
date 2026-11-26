@@ -41,7 +41,8 @@ The Debug Panel is visible automatically when playtesting your game from the Eng
 
 The tabs come in the order you usually need them:
 
-- **Scene** – Every choice of the paragraph on screen, hidden ones included. Each card reads **Shown**, **Hidden**, **Greyed out** or **Error**, and lists its conditions clause by clause: what each one read and whether it held. It follows the game live, so changing a variable flips the card.
+- **Scene** – At the top, pick a dungeon, a room and a scene, and **Play** plays that scene now, on the state the game is in. Below, every choice of the paragraph on screen, hidden ones included. Each card reads **Shown**, **Hidden**, **Greyed out** or **Error**, and lists its conditions clause by clause: what each one read and whether it held. It follows the game live, so changing a variable flips the card. A choice that carries a mark says why: the quest log it leads to and the line that adds it, or the step of the menu it opens. On the map, the tab also lists every mark in the dungeon and why it shows, the selected encounter first: the quest log, the line, the choice the way starts with, and a mark that steps aside for another. Use it to find where a spoiler mark comes from before you write `mark: false` or `mark: "clue"` (->dungeons.marks).
+- **Story Points** – The scenes you named for playing by themselves, each with the state it expects (see below).
 - **Variables** – Flags, properties and stores in one searchable list. Click a value to change it; constants are locked. The **State** chip adds the UI states the engine and plugins keep. Click a flag's or property's name to see its history in the **Log**. **+ Flag** sets a flag nothing has set yet, in any dungeon – one nobody set reads 0, so it isn't listed until then.
 - **Log** – What happened in this run, newest first: each paragraph played, each choice picked, every variable change as `old → new`, other actions and problems. Search and the kind chips narrow it. ✎ opens a paragraph in the editor, and ↺ goes back to it, for the last 10 paragraphs. The log lasts across Shift+R, PageUp and Continue; a replay drops the lines after the replayed paragraph and says so. Edits made in the panel show as their own **Console** or **Panel** lines.
 - **Problems** – What went wrong while you played: a speaker with no character, a missing asset, an unknown action or condition. Each row names its paragraph, and **Open in editor** takes you there. The tab's badge counts them.
@@ -55,7 +56,7 @@ The tabs come in the order you usually need them:
 - **Characters** – Open a character to change its attributes, stats, resources and traits in place, and to add or remove statuses. Each change runs the action content would use (`attr`, `stat`, `resource`, `trait`, `status`). A changed field shows what it was; click that note to put it back. When a status or an equipped item overrides a value, the field says what the character shows and where it comes from.
 - **Inventories** – Pick an inventory, change counts with − / + or type a number, remove an item with ×, and search by name or id to add one. Edits run `add_item` and `remove_item`.
 - **Actors** – The characters on stage and their slots.
-- **Dungeons** – The current dungeon, room and scene data.
+- **Dungeons** – The current dungeon, room and scene data. Pick a dungeon and a room, and **Enter** takes you there; the flags, visited scenes, choices and rooms below are the picked dungeon's.
 - **Stores**, **Properties** – Every store and property in full.
 - **Registry** – All registered events, actions, conditions, placeholders, stat computers and components.
 - **Options** – Debug settings.
@@ -77,12 +78,14 @@ Your edits in **Characters** and **Inventories** add up in a box under them: one
 - **Playtest** (**Ctrl+P** / **Cmd+P**) in the editor starts the game in dev mode.
 - **Back to Editor**, at the top of the panel, returns to the editor and opens the **Content** tab on the paragraph you were on. The panel shows that place under the button.
 - **Continue** in the editor reloads the game and replays that paragraph with your saved changes.
-- **Replay paragraph** (**Shift+R**) replays the paragraph on screen with your latest saved changes. Outside a scene it reads **Reload Game**: it reloads where you stand.
-- **Back one paragraph** (**PageUp**) goes back one paragraph and replays it on the state it had then – for example to pick the other answer of a menu. The game keeps the last 10 paragraphs; starting a new game or loading a save clears them.
+- **Paragraph** (**Shift+R**), the first of three buttons in one row, replays the paragraph on screen with your latest saved changes. Outside a scene it reads **Reload**: it reloads where you stand.
+- **Scene** (**Home**) replays the scene on screen from where it began, on the state it had then, with your latest saved changes. Outside a scene it replays the last one. With **Skip read** on, it flies straight to your first change.
+- **Back** (**PageUp**) goes back one paragraph and replays it on the state it had then – for example to pick the other answer of a menu. The game keeps the last 10 paragraphs; starting a new game or loading a save clears them.
+- **Skip read**, under those buttons, flies past every paragraph you have read before and not changed since. It stops on a new or edited paragraph, a menu, a battle or another delayed action, and the end of the scene; read on and it flies again. Moving a paragraph doesn't make it new, but changing its actions does. What you read is kept per game on your machine. **Forget** clears it, so Skip read stops everywhere.
 
 **Shift+D** folds the panel to a slim strip at the window's edge, so the game gets its full width; press it again, or click the strip, to bring it back. Drag the panel's left edge to resize it.
 
-Shift+R, PageUp, Shift+S and Shift+D also work while the panel is folded. They do nothing while you type in a field.
+Shift+R, Home, PageUp, Shift+S and Shift+D also work while the panel is folded. They do nothing while you type in a field.
 
 ### Snapshots
 
@@ -111,6 +114,25 @@ Before it starts, you choose:
 - **Set first** – properties, flags, items or character changes to set before it plays. When the target has a condition (`{if: "trust >= 2"}`), the values it needs are filled in for you, and any clause that can't be filled is named.
 
 **Play** starts it. The setup is remembered per target, so the next ▷ there starts the same way.
+
+### Story Points
+
+A story point is a scene you can play by itself from the Debug Panel, with the game already in the state the scene expects. Name the scene in its header:
+
+```
+#the_gate{story_point: "Chapter 1 / The gate", story_setup: {flag: "met_guard = 1", property: "trust = 2"}}
+```
+
+- `story_point` is the name the **Story Points** tab lists the scene under. The part before ` / ` is its group.
+- `story_setup` is one action object, run on a new game before the scene plays: the flags, properties, items and character changes the scene expects. It runs in the scene's own dungeon, so a plain flag name is that dungeon's flag.
+
+In the tab:
+
+- **Play** starts a new game, runs the setup, then plays the scene.
+- The pencil opens the scene in the editor's **Content** tab.
+- The filter searches names, groups and scene ids. The point you played last keeps a green edge.
+
+A story point lives in the content, so it moves with its scene and reaches everyone who works on the game. A snapshot stays on your machine.
 
 ### Playtest Menu
 

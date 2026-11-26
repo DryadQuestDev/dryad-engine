@@ -50,6 +50,7 @@ const on = game.hasState('mod_flag') && game.getState('mod_flag');
 | State | Default | Description |
 |-------|---------|-------------|
 | `map_zoom_factor` | `1` | Current map zoom level |
+| `actors_clickable` | `true` | Whether characters standing in a room (those with a `location`) take clicks. Set it to `false` while something of the game's own is up that a click on a body would cut across |
 | `hide_map` | `false` | Hide the map (map dungeons) or background screen image (screen dungeons). Hides the whole map/screen layer, including room circles and encounter markers. No effect on `text` dungeons. |
 
 ---
@@ -59,6 +60,7 @@ const on = game.hasState('mod_flag') && game.getState('mod_flag');
 | State | Default | Description |
 |-------|---------|-------------|
 | `is_show_completed_quests` | `false` | Whether to show completed quests in quest log |
+| `disable_quest_marks` | `false` | Stop the automatic quest marks (New quest, Quest) while `true`: for a quest hints option, or a stretch that should play blind. Marks written with `mark` stay. Saved with the game |
 
 ---
 

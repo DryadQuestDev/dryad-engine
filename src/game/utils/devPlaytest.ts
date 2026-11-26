@@ -6,17 +6,18 @@ import {
   DEV_AUTO_SAVE_SLOT, DEV_REPLAY_SCENE_KEY, DEV_LEFT_SCENE_KEY, DEV_OPEN_IN_EDITOR_KEY, DEV_PLAY_FROM_KEY,
   type PlayFromMarker,
 } from '../../services/indexeddb-save.service';
-import { peekCheckpoint } from '../../services/devCheckpoints';
+import { peekCheckpoint, sceneKeyOf, sceneStartSlot } from '../../services/devCheckpoints';
 import { addSnapshot, getSnapshot, newSnapshotSlot, type DevSnapshot } from '../../services/devSnapshots';
 import { gameLogger } from './logger';
 
 /**
- * Dev playtest controls shared by the debug panel buttons and their keys (Shift+R, PageUp,
+ * Dev playtest controls shared by the debug panel buttons and their keys (Shift+R, PageUp, Home,
  * Shift+S). The keys are installed by GameScreen, so they work with the panel hidden.
  */
 
 export const HARD_RESET_KEY = 'Shift+R';
 export const STEP_BACK_KEY = 'PageUp';
+export const REPLAY_SCENE_KEY = 'Home';
 export const TOGGLE_PANEL_KEY = 'Shift+D';
 export const SNAPSHOT_KEY = 'Shift+S';
 
@@ -34,23 +35,23 @@ export const playPosition = computed(() => {
 });
 
 /**
- * Save and return to the editor, which then opens the Content tab on `target` (by default the
- * paragraph on screen). The editor's Continue still resumes where the player left.
+ * Save and return to the editor, which comes back on the tab it was left on. With a `target` it
+ * opens the Content tab on that paragraph instead. The editor's Continue still resumes where the
+ * player left.
  */
 export async function backToEditor(target?: { sceneId: string | null; dungeonId: string | null }): Promise<void> {
   const game = Game.getInstance();
-  const here = playPosition.value;
-  const leftScene = here.sceneId;
+  const leftScene = playPosition.value.sceneId;
   if (leftScene) localStorage.setItem(DEV_LEFT_SCENE_KEY, leftScene);
   else localStorage.removeItem(DEV_LEFT_SCENE_KEY);
-  const at = target ?? here;
-  if (at.dungeonId) {
+  if (target?.dungeonId) {
     localStorage.setItem(DEV_OPEN_IN_EDITOR_KEY, JSON.stringify({
       gameId: game.coreSystem.gameId,
-      dungeonId: at.dungeonId,
-      sceneId: at.sceneId,
-      roomId: target ? null : here.roomId,
+      dungeonId: target.dungeonId,
+      sceneId: target.sceneId,
     }));
+  } else {
+    localStorage.removeItem(DEV_OPEN_IN_EDITOR_KEY);
   }
   try {
     await game.saveGame(DEV_AUTO_SAVE_SLOT);
@@ -112,6 +113,23 @@ export const canStepBack = computed(() => !!stepBackSlot.value);
 /** Reload the paragraph one click back on clean state and replay it. */
 export function stepBack(): void {
   const slot = stepBackSlot.value;
+  if (slot) replayCheckpoint(slot);
+}
+
+// The start of the scene on screen; outside a scene, of the last scene played.
+const replaySceneSlot = computed(() => {
+  const game = Game.getInstance();
+  const ds = game.dungeonSystem;
+  const sceneId = ds.currentSceneId.value;
+  const dungeonId = ds.activeDungeonId.value ?? ds.currentDungeonId.value;
+  return sceneStartSlot(game.coreSystem.gameId, sceneId && dungeonId ? sceneKeyOf(dungeonId, sceneId) : null);
+});
+
+export const canReplayScene = computed(() => !!replaySceneSlot.value);
+
+/** Reload the scene's first paragraph on the state it had then and replay it. */
+export function replayScene(): void {
+  const slot = replaySceneSlot.value;
   if (slot) replayCheckpoint(slot);
 }
 
@@ -213,6 +231,76 @@ export function takePlayFrom(gameId: string, loadingSlot: string | null): PlayFr
   return marker;
 }
 
+/**
+ * A scene listed for playing by itself in a playtest: `story_point` on its header names it, and
+ * `story_setup` holds the actions that put the game in the state it expects.
+ */
+export interface StoryPoint {
+  dungeonId: string;
+  /** The scene's first paragraph, `#room.scene.1.1.1`. */
+  id: string;
+  /** The part of the name before " / ", or '' when it has none. */
+  group: string;
+  name: string;
+  /** The `story_setup` actions as one action object, '' for none. */
+  setup: string;
+}
+
+/**
+ * Every scene whose header carries `story_point`. Groups sort by name with their numbers read as
+ * numbers ("Chapter 2" before "Chapter 10"), ungrouped points first; within a group the points keep
+ * the order they are written in.
+ */
+export function listStoryPoints(): StoryPoint[] {
+  const points: StoryPoint[] = [];
+  for (const [dungeonId, lines] of Game.getInstance().dungeonSystem.dungeonLines) {
+    for (const [id, line] of lines) {
+      const title = line.params?.story_point;
+      if (id[0] !== '#' || typeof title !== 'string' || !title.trim()) continue;
+      const cut = title.indexOf('/');
+      const setup = line.params?.story_setup;
+      points.push({
+        dungeonId,
+        id,
+        group: cut < 0 ? '' : title.slice(0, cut).trim(),
+        name: (cut < 0 ? title : title.slice(cut + 1)).trim(),
+        setup: setup && typeof setup === 'object' ? JSON.stringify(setup) : typeof setup === 'string' ? setup : '',
+      });
+    }
+  }
+  const order = new Map(points.map((point, index) => [point, index]));
+  return points.sort((a, b) =>
+    a.group.localeCompare(b.group, undefined, { numeric: true }) || order.get(a)! - order.get(b)!);
+}
+
+/**
+ * Start a new game, stand in the scene's room, run the story point's setup there (so its plain flags are
+ * that dungeon's, as they would be on the scene's own paragraphs), then play the scene.
+ */
+export function playStoryPoint(point: StoryPoint): void {
+  const gameId = Game.getInstance().coreSystem.gameId;
+  const marker: PlayFromMarker = { gameId, dungeonId: point.dungeonId, target: point.id, start: 'new', actions: point.setup, inPlace: true };
+  keepDevFlags();
+  localStorage.setItem(DEV_PLAY_FROM_KEY, JSON.stringify(marker));
+  localStorage.setItem('game_starting_new', 'true');
+  localStorage.setItem('game_loading_game_id', gameId);
+  window.location.reload();
+}
+
+/**
+ * Play a scene now, on the state the game is in: stand in its room with the room's own events held,
+ * then play its first paragraph.
+ */
+export function playSceneNow(dungeonId: string, roomId: string, scene: string): void {
+  const game = Game.getInstance();
+  const lines = game.dungeonSystem.dungeonLines.get(dungeonId);
+  const prefix = `#${roomId}.${scene}.`;
+  const target = lines?.has(`${prefix}1.1.1`) ? `${prefix}1.1.1` : [...(lines?.keys() ?? [])].find(id => id.startsWith(prefix));
+  if (!target) return;
+  game.dungeonSystem.holdRoomEvents = true;
+  finishPlayFrom({ gameId: game.coreSystem.gameId, dungeonId, target, start: 'new', actions: '', inPlace: true });
+}
+
 /** Undo takePlayFrom's hold when the boot it was meant for failed. */
 export function dropPlayFrom(): void {
   Game.getInstance().dungeonSystem.holdRoomEvents = false;
@@ -223,8 +311,12 @@ export function finishPlayFrom(marker: PlayFromMarker): void {
   const game = Game.getInstance();
   const ds = game.dungeonSystem;
   try {
-    if (marker.actions?.trim()) game.logicSystem.resolveActions(marker.actions);
+    const setFirst = () => {
+      if (marker.actions?.trim()) game.logicSystem.resolveActions(marker.actions);
+    };
+    if (!marker.inPlace) setFirst();
     moveToTarget(marker);
+    if (marker.inPlace) setFirst();
     if (marker.target.startsWith('~')) playBranch(marker.target, marker.dungeonId);
     else ds.playScene(marker.target, marker.dungeonId);
   } catch (error) {
@@ -241,7 +333,7 @@ function moveToTarget(marker: PlayFromMarker): void {
   const here = ds.currentDungeonId.value === marker.dungeonId && ds.currentRoomId.value === roomId;
   // A room the dungeon doesn't know plays the target from where the player is, as {scene} would.
   if (here || !ds.dungeonRooms.get(marker.dungeonId)?.has(roomId)) {
-    if (ds.currentSceneId.value) ds.resetScene();
+    if (ds.currentSceneId.value) ds.resetEvent();
     return;
   }
   // A move a scene makes skips the room's lock and the weight limit; this one stands in for a scene.
@@ -250,7 +342,7 @@ function moveToTarget(marker: PlayFromMarker): void {
   ds.enter(`${marker.dungeonId}.${roomId}`);
   // Still set: the room refused the entry, so the stand-in (or the loaded scene) is left over.
   if (standIn && ds.currentSceneId.value === marker.target) ds.currentSceneId.value = null;
-  else if (ds.currentSceneId.value) ds.resetScene();
+  else if (ds.currentSceneId.value) ds.resetEvent();
 }
 
 /** Play a `~` branch as if the player picked it: its own actions, then the text under it. */
@@ -299,6 +391,9 @@ function onDevKey(event: KeyboardEvent): void {
   } else if (!event.shiftKey && event.key === 'PageUp') {
     event.preventDefault();
     stepBack();
+  } else if (!event.shiftKey && event.key === 'Home') {
+    event.preventDefault();
+    replayScene();
   }
 }
 

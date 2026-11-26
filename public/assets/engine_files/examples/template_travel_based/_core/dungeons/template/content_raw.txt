@@ -1,0 +1,49 @@
+$dungeon_name
+Chapter 1
+
+^bedroom
+@description
+// The ^bedroom line starts a room, and everything below it up to the next ^ belongs to it. The room's name, its spot on the travel map and its picture are set in the Rooms tab.
+// @description is the text the player reads while in that room. The bar under it opens the map.
+Riko's bedroom. She gave you her bed for the night, and the desk by the window is buried in her notes.
+
+#arrive{if: "arrived = 0"}
+// {if: …} on a scene's line plays it by itself when the player enters the room, while the condition holds.
+1
+%
+Something sweet is baking downstairs.
+// {travel_map: true} ends the scene and opens the travel map, where the player picks the next room.
+{flag: "arrived = 1", travel_map: true}
+
+@desk
+// An @ block is a spot the player can click on the room's picture, outlined in the Encounters tab. Each ! line below is a choice it offers. The text in <…> is the button label.
+!read<Read the notes>
+A desk covered in notes and half-finished sketches.
+
+#desk~read
+// # starts a scene. This one is named desk~read, so it plays when the player picks read on the desk.
+1
+%
+The top note says: *Water the plants. Fix the lamp. Call Mom.*
+// A {…} line runs actions: this one plays a sound from General › Sounds and sets the flag notes_read. A flag needs no setup: one nobody set reads 0.
+{sound: "page_turn", flag: "notes_read = 1"}
+
+^living_room
+@description
+// if{…}…fi{} shows its text only while the condition holds: here, once the notes are read.
+The living room. A low table waits on the rug in front of the TV, and the stairs climb back up to the bedroom.if{notes_read = 1} The lamp from the note stands dark in the corner.fi{}
+
+#talk_riko
+// Riko stands in this room because her location trait names it (Characters › Character Templates). Clicking her plays the scene her dialogue trait names: this one.
+1
+%
+riko: Morning! I made cinnamon rolls.
+
+&riko_menu
+// &riko_menu marks this spot, and a choice with {choices: "&riko_menu"} comes back to it.
+Riko licks a bit of icing off her thumb.
+2
+~"Can I have one?"
+riko: Once my list is done.if{notes_read = 0} It's on my desk upstairs.fi{}{choices: "&riko_menu"}
+
+~Leave{exit: true}

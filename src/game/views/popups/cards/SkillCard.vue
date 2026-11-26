@@ -13,6 +13,8 @@ const props = defineProps<{
     treeId: string;
     slotId: string;
     characterId: string;
+    /** Opened from a `[[skill:…]]` link: show the skill, never the learn or refund controls. */
+    readonly?: boolean;
 }>();
 
 const game = Game.getInstance();
@@ -194,6 +196,7 @@ const unknownLabel = computed(() => global.getString('card.unknown', { id: `${pr
             <span>{{ levelLabel }}</span>
         </div>
 
+        <template v-if="!readonly">
         <div v-if="currentLevel < maxLevel && formattedPrice.length > 0" class="skill-currency">
             <div v-for="c in formattedPrice" :key="c.id" class="currency-item" :class="{ unaffordable: !c.affordable }">
                 <img v-if="c.image" :src="c.image" class="currency-icon" />
@@ -223,6 +226,7 @@ const unknownLabel = computed(() => global.getString('card.unknown', { id: `${pr
             @click="refund">
             {{ refundLabel }}
         </button>
+        </template>
 
         <StatusObjectDisplay v-if="skillSlotData.status" :data="skillSlotData.status"
             :multiplier="currentLevel || undefined"
@@ -246,6 +250,11 @@ const unknownLabel = computed(() => global.getString('card.unknown', { id: `${pr
 
 .skill-card.learned .popup-title,
 .skill-card.learned .skill-level { color: var(--skill-accent); }
+
+/* The shared header spreads its children apart; the title belongs beside the icon, as on the record card. */
+.popup-header {
+    justify-content: flex-start;
+}
 
 .skill-icon {
     flex: 0 0 auto;

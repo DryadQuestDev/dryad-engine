@@ -57,13 +57,14 @@ export const MenuOptions: SettingsObject[] = [
         tooltip: 'settings.interactive_tooltips.tooltip',
     },
     {
-        // 'reduced' turns off blurs and glows that redraw every frame, for slow machines. It
-        // defaults to 'reduced' when the OS asks for reduced motion (Global.initUserSettings).
+        // Shown as Graphics: High / Medium / Low. 'reduced' (Medium) turns off blurs and glows that
+        // redraw every frame, for slow machines; 'minimal' (Low) also stills idle loops, whose moving
+        // layers can overflow a phone's graphics memory.
         id: 'visual_effects',
         type: 'chooseOne',
         label: 'settings.visual_effects',
         default_value: 'full',
-        values: ['full', 'reduced'],
+        values: ['full', 'reduced', 'minimal'],
         localizeValues: true,
         tooltip: 'settings.visual_effects.tooltip',
     }

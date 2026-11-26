@@ -354,6 +354,92 @@
     stroke: black;
     stroke-width: 0.5px;
 }
+/* Rooms on a travel map picture: the name under the spot must read on any painting. */
+.room-name-text {
+    fill: white;
+    font-size: 15px;
+    font-weight: 600;
+    text-anchor: middle;
+    dominant-baseline: middle;
+    paint-order: stroke;
+    stroke: rgba(0, 0, 0, 0.85);
+    stroke-width: 0.28em;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+/* a ring round each spot, so a 40px room is findable on a large painting */
+.map-spot-ring {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 3px;
+    pointer-events: none;
+}
+.map-spot-ring.active {
+    stroke: #ffe9a8;
+}
+/* what a spot leads to, under its name; a click opens the list */
+.spot-note {
+    cursor: pointer;
+}
+.map-svg g rect.spot-note-pill {
+    fill: rgba(20, 16, 10, 0.82);
+    stroke: #ffe9a8;
+    stroke-width: 1.5px;
+}
+/* it leads to a room that does not exist */
+.map-svg g.spot-note.missing rect.spot-note-pill {
+    stroke: #ff8a80;
+}
+.spot-note.missing .spot-note-text {
+    fill: #ff8a80;
+}
+.spot-note:hover rect.spot-note-pill {
+    fill: rgba(70, 54, 20, 0.92);
+}
+.spot-note-text {
+    fill: #ffe9a8;
+    font-weight: 600;
+    text-anchor: middle;
+    dominant-baseline: central;
+}
+/* the rooms the open spot leads to */
+.map-svg g rect.travel-plates-panel {
+    fill: rgba(14, 12, 10, 0.9);
+    stroke: #ffe9a8;
+    stroke-width: 1.5px;
+}
+.travel-plate image {
+    pointer-events: none;
+}
+.map-svg g rect.room-rect.travel-plate-frame {
+    fill: transparent;
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 2px;
+}
+.map-svg g rect.room-rect.travel-plate-frame.active {
+    stroke: var(--active-mod);
+}
+.map-svg g rect.room-rect.travel-plate-frame.no-picture {
+    fill: rgba(255, 255, 255, 0.08);
+    stroke-dasharray: 6 5;
+}
+.map-svg g rect.room-rect.travel-plate-frame.missing {
+    stroke: #ff8a80;
+    stroke-dasharray: 6 5;
+}
+.map-svg g rect.room-rect.travel-plate-frame:hover {
+    stroke: #ffe9a8;
+    stroke-width: 3px;
+}
+.travel-plate-name {
+    fill: white;
+    font-weight: 600;
+    text-anchor: middle;
+    dominant-baseline: central;
+}
+.travel-plate-name.missing {
+    fill: #ff8a80;
+}
 .screen-room-picker {
     position: sticky;
     z-index: 999;

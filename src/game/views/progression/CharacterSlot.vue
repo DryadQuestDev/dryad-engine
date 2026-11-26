@@ -6,8 +6,9 @@ import CharacterDoll from './CharacterDoll.vue';
 import ItemSlots from './ItemSlots.vue';
 import CustomComponentContainer from '../CustomComponentContainer.vue';
 import { Game } from '../../game';
-import { useCharacterAnimation } from '../../../composables/useCharacterAnimation';
+import { useCharacterAnimation, DEFAULT_ENTER_DURATION, DEFAULT_ENTER_DELAY } from '../../../composables/useCharacterAnimation';
 import { OVERLAY_BASE_SCALE, VIEW_CROSSFADE_SECONDS } from '../../utils/characterReference';
+import { hitAreaLeft } from '../../../shared/utils/hitArea';
 
 const props = withDefaults(defineProps<{
   character: Character;
@@ -78,6 +79,15 @@ const rotation = computed(() => props.slot.rotation ?? 0);
 const alpha = computed(() => props.slot.alpha ?? 1);
 const blur = computed(() => props.slot.blur ?? 0);
 const mirror = computed(() => props.slot.mirror ?? false);
+
+// The character's own hit area for the view on show, as the corners of the mask's polygon.
+const hitPoints = computed(() => {
+  const area = props.character.getHitArea(props.view);
+  const left = hitAreaLeft(area);
+  const right = left + area.width;
+  const bottom = area.y + area.height;
+  return `${left},${area.y} ${right},${area.y} ${right},${bottom} ${left},${bottom}`;
+});
 
 // Filter effects
 const brightness = computed(() => props.slot.brightness ?? 1);
@@ -288,15 +298,21 @@ onMounted(() => {
       animationControls.playEnter();
 
       // Calculate enter duration to start idle after enter completes
-      const enterDuration = props.slot.enter_duration ?? 0.5;
-      const enterDelay = props.slot.enter_delay ?? 0;
+      const enterDuration = props.slot.enter_duration ?? DEFAULT_ENTER_DURATION;
+      const enterDelay = props.slot.enter_delay ?? DEFAULT_ENTER_DELAY;
       const enterTime = (enterDuration + enterDelay) * 1000;
 
-      // Start idle after enter completes
+      // The idle starts at a random point of its loop. Started now, that jump lands while the actor
+      // is still invisible or off stage, and the loop plays on through the enter. Only an idle that
+      // collides with the enter waits for it, and then starts from rest.
       if (props.slot.idle && props.slot.idle !== 'none') {
-        setTimeout(() => {
+        if (animationControls.idleRunsBeside(enterType)) {
           animationControls.startIdle();
-        }, enterTime + 50);
+        } else {
+          setTimeout(() => {
+            animationControls.startIdle({ fromRest: true });
+          }, enterTime + 50);
+        }
       }
       // A one-shot given at staging ("chimera->pos9(anim=lunge)") plays once she has arrived.
       setTimeout(playPendingOneShot, enterTime + 50);
@@ -343,7 +359,8 @@ watch([() => props.slot.x, () => props.slot.y, () => props.slot.scale], ([newX, 
   if (characterRef.value && (hasXChanged || hasYChanged || hasScaleChanged)) {
     animationControls.playMove(
       { x: prevX.value, y: prevY.value, scale: prevScale.value },
-      { x: newX, y: newY, scale: newScale }
+      { x: newX, y: newY, scale: newScale },
+      props.slot.char ? game.dungeonSystem.takeActorMoveStyle(props.slot.char) : undefined
     );
   }
 
@@ -413,7 +430,7 @@ const onLeave = (_el: Element, done: () => void) => {
           <ItemSlots :character="character" :disabled="props.disableItemInteraction === true" />
         </div>
         <svg v-if="interactive" class="character-slot-hit-mask" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <polygon points="20,0 80,0 80,100 20,100" fill="black" fill-opacity="0" pointer-events="all" />
+          <polygon :points="hitPoints" fill="black" fill-opacity="0" pointer-events="all" />
         </svg>
       </div>
     </div>
@@ -519,8 +536,8 @@ const onLeave = (_el: Element, done: () => void) => {
   left: 50%;
   top: 50%;
   /* Match the body wrapper's box (aspect-ratio: 1/1, height-bound) so the
-     viewBox 0 0 100 100 stretches to a square — polygon renders 60% × 100%
-     of the body's square, not 60% × 100% of the slot's 16:9 box. */
+     viewBox 0 0 100 100 stretches to a square — the character's hit area is
+     in % of the body's square, not of the slot's 16:9 box. */
   height: 100%;
   aspect-ratio: 1 / 1;
   width: auto;

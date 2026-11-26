@@ -34,6 +34,9 @@ export class NarrativeSystem {
     @Skip()
     public encyclopediaRecordIndex = new Map<string, { treeId: string }>();
 
+    /** Ids of the records listed in a `debug` tree: writer notes, which exist only in dev mode. Built with the encyclopedia index. */
+    public debugRecordIds = new Set<string>();
+
     /** Character template id → ids of the encyclopedia records about that character, in tree order. Built with the encyclopedia index. */
     @Skip()
     private characterRecordIndex = new Map<string, string[]>();
@@ -321,6 +324,8 @@ export class NarrativeSystem {
 
     public discoverRecord(id: string): void {
         if (this.discoveredRecords.has(id)) return;
+        // writer notes are open in dev mode and never part of a player's save
+        if (this.debugRecordIds.has(id)) return;
         const record = this.recordsMap.get(id);
         if (!record) {
             gameLogger.error(`discoverRecord("${id}") — no such record.`);
@@ -339,10 +344,19 @@ export class NarrativeSystem {
         for (const id of this.appearRevealIndex.get(characterId) || []) this.discoverRecord(id);
     }
 
-    /** The reveal_all debug toggle answers true for every record without touching `discoveredRecords`, so nothing reaches the save. */
+    /** A writer note: the record sits in a `debug` tree, so only dev mode ever shows it. */
+    public isDebugRecord(id: string): boolean {
+        return this.debugRecordIds.has(id);
+    }
+
+    /**
+     * The reveal_all debug toggle answers true for every record without touching `discoveredRecords`, so nothing reaches the save.
+     * A debug record is open in dev mode and never discovered for a player, so a link to it falls back to its plain label.
+     */
     public isRecordDiscovered(id: string): boolean {
         const record = this.recordsMap.get(id);
         if (!record) return false;
+        if (this.debugRecordIds.has(id)) return this.game.isDevMode();
         if (record.auto_discovery) return true;
         if (this.game.coreSystem.getDebugSetting('reveal_all')) return true;
         return this.discoveredRecords.has(id);
@@ -376,6 +390,7 @@ export class NarrativeSystem {
     /** Walk encyclopedia trees once and index each record id → first owning tree. Call after `encyclopediaTreesMap` is populated. */
     public buildEncyclopediaIndex(): void {
         this.encyclopediaRecordIndex.clear();
+        this.debugRecordIds.clear();
         this.characterRecordIndex.clear();
         this.talkRevealIndex.clear();
         this.appearRevealIndex.clear();
@@ -393,6 +408,7 @@ export class NarrativeSystem {
             for (const group of tree.groups || []) {
                 for (const entry of group.records || []) {
                     if (!entry.record) continue;
+                    if (tree.debug) this.debugRecordIds.add(entry.record);
                     if (this.encyclopediaRecordIndex.has(entry.record)) continue;
                     this.encyclopediaRecordIndex.set(entry.record, { treeId: tree.id });
                     const characterId = this.recordsMap.get(entry.record)?.character;

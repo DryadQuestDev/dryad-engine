@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarkIcon from './MarkIcon.vue';
 import { computed, unref } from 'vue';
 import { useEventListener } from '@vueuse/core';
 import { Choice } from '../core/content/choice';
@@ -139,10 +140,12 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
     <TransitionGroup :key="menuKey" :css="false" @enter="onChoiceEnter" @leave="onChoiceLeave">
       <div v-for="(choice, index) in visibleChoices" :key="choice.id || `choice_${index}`"
         @click.stop="handleChoice(choice)" class="choice"
-        :class="[unref(choice.className), { visited: isChoiceVisited(choice), unavailable: !choice.isAvailable, clue: choice.isClue() }]">
+        :class="[unref(choice.className), { visited: isChoiceVisited(choice), unavailable: !choice.isAvailable }]">
         <span v-if="game.dungeonSystem.choiceType.value != 'encounter'" class="choice-number">
           {{ index + 1 }}.
         </span>
+        <!-- its own mark, or the quest marks of where it leads; dim while the choice is locked -->
+        <MarkIcon v-for="hit in game.dungeonSystem.getChoiceMarks(choice)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="18" class="choice-mark" />
         <span v-script="{ html: (choice.nameComputed as unknown as string) || choice.name, resolver: false }"></span>
       </div>
     </TransitionGroup>
@@ -150,6 +153,10 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
 </template>
 
 <style scoped>
+.choice-mark {
+  margin-right: 0.35em;
+}
+
 .choice-list {
   /* Add your component-specific styles here */
   /*border: 1px solid #007bff;*/
@@ -223,16 +230,15 @@ useEventListener(window, 'keydown', (e: KeyboardEvent) => {
   font-weight: normal;
 }
 
-/* An untaken {clue: true} hint. Same orange as the map encounter glow. Declared BEFORE
-   .unavailable so that a greyed-out choice wins on equal specificity — a choice you
-   cannot pick should not beckon. */
-.choice.clue {
-  color: #ff6600;
-  text-shadow: 0 0 6px rgba(255, 102, 0, 0.5);
+/* A locked choice still takes the click so it can say why it is locked (Choice.notifyLocked),
+   but it neither lights up nor shows the arrow on hover. */
+.choice-list .choice.unavailable,
+.choice-list .choice.unavailable:hover {
+  color: red;
+  cursor: not-allowed;
 }
 
-.choice.unavailable {
-  color: red;
-  pointer-events: none;
+.choice-list .choice.unavailable:hover::before {
+  content: none;
 }
 </style>

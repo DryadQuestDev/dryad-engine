@@ -2,7 +2,7 @@
 
 | Emitter | Args | Description |
 |---|---|---|
-| `turn_advanced` | `(newTurn, turnsElapsed)` | Fired after the turn counter advances and limited status durations have ticked. `turnsElapsed` is how many turns passed in this advance (1 for a room move, N for `{turn: N}`). |
+| `turn_advanced` | `(newTurn, turnsElapsed)` | Fired after the turn counter advances and limited status durations have ticked. `turnsElapsed` is how many turns passed in this advance (1 for a room move, N for `{turn: N}`). It follows the player's own clock, so it fires in every timeline. |
 
 ## Examples
 

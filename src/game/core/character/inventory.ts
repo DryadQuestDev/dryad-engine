@@ -62,18 +62,46 @@ export class Inventory {
     // force even the party bag to hard-block.
     public allowOverCapacity?: boolean;
 
-    // execute when clicking 'apply' button in inventory
+    // The apply button's type (CSS class + `apply_button.<type>` label). Copied from the template, but
+    // only read for an inventory with no JSON template — see resolveApplyButton.
     public interactive: string = '';
 
-    // ignore types
+    /** The apply button's type (its CSS class), or '' when the inventory has none. */
     public getApplyButton(): string {
-        if (this.interactive) {
-            return this.interactive;
+        return this.resolveApplyButton().type;
+    }
+
+    /** The apply button's label, or '' when the inventory has none. */
+    public getApplyButtonName(): string {
+        return this.resolveApplyButton().name;
+    }
+
+    // Everything here is read from the JSON on each call and never copied onto the instance, which the
+    // save stores whole: a template's `interactive` or a recipe group's button edited mid-production
+    // reaches inventories already in a save. The instance's `interactive` stands in only when there is
+    // no template to read.
+    private resolveApplyButton(): { type: string; name: string } {
+        const itemSystem = Game.getInstance().itemSystem;
+        const template = itemSystem.inventoryTemplatesMap.get(this.id);
+        const own = template ? (template.interactive || '') : this.interactive;
+        if (own) return { type: own, name: Inventory.applyLabel(own) };
+
+        const group = itemSystem.getApplyButtonGroup(template);
+        if (!group && this.recipes.size === 0) return { type: '', name: '' };
+
+        const type = group?.button_class || 'craft';
+        return { type, name: group?.button_name || Inventory.applyLabel(type) };
+    }
+
+    // `apply_button.<type>` from the game's locale, then the engine's, then the generic `apply_button`.
+    private static applyLabel(type: string): string {
+        const game = Game.getInstance();
+        const global = Global.getInstance();
+        for (const key of [`apply_button.${type}`, 'apply_button']) {
+            if (game.coreSystem.localeMap?.has(key)) return game.getLine(key);
+            if (global.localeMap.has(key)) return global.getString(key);
         }
-        if (this.recipes && this.recipes.size > 0) {
-            return "craft";
-        }
-        return '';
+        return 'Apply';
     }
 
     // available recipes that can be crafted in this inventory

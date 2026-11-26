@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
+import { computed, ref, toRaw, onMounted, onUnmounted, watch } from 'vue';
 import { Global } from '../../global/global';
 import { Game } from '../game';
 import { SceneAsset, GRADE_FILTER_ID } from '../systems/dungeonSystem';
@@ -161,6 +161,7 @@ onUnmounted(() => {
   killExitEffects();
   clearHeldEnter();
   clearIdleStart();
+  if (registered) game.dungeonSystem.coveringBackdrops.value.delete(props.asset.id);
 });
 
 // Calculate CSS transform
@@ -181,7 +182,7 @@ const cssTransform = computed(() => {
   return transforms.join(' ');
 });
 
-// A transition's blur term, left out under Visual effects: Reduced: blurring the full-screen plate on
+// A transition's blur term, left out at Graphics Medium or Low: blurring the full-screen plate on
 // every frame of the tween is the costliest thing a slow machine draws here.
 const transitionBlur = (px: number) => (global.reducedEffects ? {} : { filter: `blur(${px}px)` });
 
@@ -899,7 +900,7 @@ const applyIdleAnimation = (element: HTMLElement) => {
   const duration = idleDuration.value;
   const intensity = idleIntensity.value;
 
-  if (type === 'none') return;
+  if (type === 'none' || global.stillIdles) return;
 
   // Define looping animations
   switch (type) {
@@ -1184,6 +1185,28 @@ const clearIdleStart = () => {
   idleStartTimer = null;
 };
 
+// Fully entered and not leaving. A silent exit (a background covered by its replacement) keeps it:
+// the asset stays opaque until it is taken off the stage.
+const resting = ref(false);
+
+// A staged background at rest covers the whole stage — every `bg` fills it (fit_mode falls back to
+// fill) — so the exploration map under it can stop drawing. Gallery and skill-tree previews are not
+// staged, so they never count.
+const coversMap = computed(() =>
+  resting.value && !!props.asset.bg && !props.asset.missing && shownAlpha.value >= 1
+  && game.dungeonSystem.assets.value.some(a => toRaw(a) === toRaw(props.asset))
+);
+// Unmounting can stop this watch before it sees the asset leave the stage, so onUnmounted reads
+// `registered`, not coversMap.
+let registered = false;
+watch(coversMap, (covers) => {
+  if (covers === registered) return;
+  registered = covers;
+  const ids = game.dungeonSystem.coveringBackdrops.value;
+  if (covers) ids.add(props.asset.id);
+  else ids.delete(props.asset.id);
+}, { immediate: true });
+
 // SpineAsset's load signal: forwarded to whoever owns this component, and the cue a held enter
 // transition is waiting on.
 const onSpineLoaded = (stats: SpineStats | null) => {
@@ -1201,16 +1224,19 @@ const playEnterAndIdle = (element: HTMLElement, heldType?: string) => {
   if (shouldPlayEnter && enterType && enterType !== 'none') {
     applyEnterTransition(element, enterType);
 
-    // Start idle once the enter transition has finished, plus a small buffer.
-    if (hasIdle) {
-      const enterTime = (enterDuration.value + enterDelay.value) * 1000;
-      idleStartTimer = setTimeout(() => applyIdleAnimation(element), enterTime + 50);
-    }
+    // Rest (and start idle) once the enter transition has finished, plus a small buffer.
+    const enterTime = (enterDuration.value + enterDelay.value) * 1000;
+    idleStartTimer = setTimeout(() => {
+      idleStartTimer = null;
+      resting.value = true;
+      if (hasIdle) applyIdleAnimation(element);
+    }, enterTime + 50);
     return;
   }
 
   // No enter transition to reveal the asset — lift any hold taken while waiting on the skeleton.
   gsap.set(element, { opacity: 1 });
+  resting.value = true;
   if (hasIdle) applyIdleAnimation(element);
 };
 
@@ -1261,6 +1287,7 @@ watch(() => props.asset.isRemoving, (isRemoving, wasRemoving) => {
   if (isRemoving) {
     // A background covered by its replacement stays as it is until it is taken off the stage.
     if (props.asset.silentExit) return;
+    resting.value = false;
     // A spine asset removed before its skeleton arrived must not un-hide itself later.
     clearHeldEnter();
     // Stop idle animation before exit
@@ -1298,6 +1325,7 @@ const resetAssetToVisible = (element: HTMLElement) => {
   element.style.maskSize = '';
   element.style.webkitMaskSize = '';
   gsap.set(element, { opacity: 1 });
+  resting.value = true;
 
   element.classList.remove('idle-jitter');
   if (idleAnimation.value && idleAnimation.value !== 'none') {
@@ -1336,9 +1364,22 @@ watch([idleAnimation, idleDuration, idleIntensity],
     } else if (idleChanged && (!newIdle || newIdle === 'none')) {
       // Stop idle if changed to none
       stopIdleAnimation(element);
+    } else {
+      return;
     }
+    // Stopping kills a running enter too (and its rest timer), leaving the asset fully shown.
+    if (!props.asset.isRemoving) resting.value = true;
   }
 );
+
+// Graphics: Low stills idle loops; switching it mid-scene stops or restarts the loop on the spot.
+watch(() => global.stillIdles, (still) => {
+  const element = assetElementRef.value;
+  if (!element || !resting.value || props.asset.isRemoving) return;
+  if (!idleAnimation.value || idleAnimation.value === 'none') return;
+  if (still) stopIdleAnimation(element);
+  else applyIdleAnimation(element);
+});
 
 </script>
 

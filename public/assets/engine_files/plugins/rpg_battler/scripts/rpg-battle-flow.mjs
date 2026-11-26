@@ -5,7 +5,7 @@ import {
   resolveAbility, processStatusEffects, getStatusStacks,
   removeStatusStacks, getStatusDefinitions, isCharAlive, isSupport,
   getSide, isAIControlled, checkStaggerThreshold, computeEffectiveThreshold, logEffect, endChannelsBy,
-  abilityMergeStatus, mergeTargets,
+  abilityMergeStatus, mergeTargets, gatedOutEverywhere, resolveTargets, getAliveEnemies, getAliveAllies,
 } from './rpg-battle-effects.mjs';
 import { setIdleState } from './rpg-battle-anims.mjs';
 
@@ -174,6 +174,7 @@ export function summonCombatant(character, side) {
   battle[s === 'enemy' ? 'enemyParty' : 'playerParty'].push(id);
   if (!preexisting) battle.summoned.push(id);
   battle.charState[id] = { side: s, battleIndex: 0, abilities: {}, defeated: false, bonusUsed: 0, support: supportJoin };
+  assignBattleIndices([id]);
   // A preexisting joiner enters with whatever health it has — a wound a scene dealt it is part of
   // the fight, same as spawnEnemies.
   initCombatantTracking(id);
@@ -182,6 +183,31 @@ export function summonCombatant(character, side) {
   battle.turnOrder.splice(insertAt, 0, id);
   resortRemainingTurnOrder();
   return id;
+}
+
+/**
+ * Number the combatants that share a display name ("Bat#2"). Each newcomer is numbered among the
+ * living bodies carrying its name, continuing past the highest number in use; a name only one body
+ * carries stays bare, and a living namesake that stood alone until now gets its number too.
+ * @param {string[]} newIds combatants entering the field (already in charState)
+ */
+export function assignBattleIndices(newIds) {
+  const battle = currentRpgBattle.value;
+  if (!battle) return;
+  const nameOf = (/** @type {string} */ id) => game.getCharacter(id)?.getTrait('name') || id;
+  const fresh = new Set(newIds);
+  const standing = [...battle.playerParty, ...battle.enemyParty].filter(id => !fresh.has(id) && isCharAlive(id));
+  /** @type {Record<string, string[]>} */
+  const groups = {};
+  for (const id of newIds) (groups[nameOf(id)] ||= []).push(id);
+  for (const name in groups) {
+    const namesakes = standing.filter(id => nameOf(id) === name);
+    if (namesakes.length + groups[name].length < 2) continue;
+    let next = Math.max(0, ...namesakes.map(id => battle.charState[id]?.battleIndex || 0));
+    for (const id of [...namesakes.filter(id => !battle.charState[id]?.battleIndex), ...groups[name]]) {
+      battle.charState[id].battleIndex = ++next;
+    }
+  }
 }
 
 /** Templates already warned about this session — a missing summon template is an authoring
@@ -257,6 +283,8 @@ export function canUseAbility(characterId, abilityId) {
   const state = battle.charState[characterId]?.abilities[abilityId];
   if (!state) return false;
 
+  // A triggered ability (a death rattle) fires by itself and is never cast.
+  if (ability.meta.trigger) return false;
   if (state.cooldown > 0) return false;
   if (!passesStaticGates(char, ability, state)) return false;
   if (getStatusStacks(characterId, 'stun') > 0) return false;
@@ -267,6 +295,8 @@ export function canUseAbility(characterId, abilityId) {
   // Merge needs an ally to merge into; without one the AI would spend its turn on nothing.
   const mergeStatus = abilityMergeStatus(ability);
   if (mergeStatus && !mergeTargets(characterId, mergeStatus).length) return false;
+  // A payoff gated on a target status (an execution) has nothing to fall on until someone carries it.
+  if (gatedOutEverywhere(characterId, ability)) return false;
   return true;
 }
 
@@ -291,7 +321,7 @@ export function previewAbilityUsable(characterId, abilityId) {
   const char = game.getCharacter(characterId);
   if (!char) return true;
   const ability = char.getAbility(abilityId);
-  if (!ability) return true;
+  if (!ability || ability.meta.trigger) return true;
   const state = battle.charState[characterId]?.abilities[abilityId];
   if (!state) return true;
 
@@ -386,7 +416,7 @@ export function tickActiveCharacter(charId) {
   // 4.7. Public per-character turn-tick emitter (for game/plugin consumers)
   game.trigger('character_turn_post_tick', charId);
 
-  // 5. Check if character died from DoT — defer to processDeaths for animations
+  // 5. Check if character died from DoT — defer to the death sweep for animations
   if (!isCharAlive(charId)) {
     return { canAct: false, dotResults };
   }
@@ -638,16 +668,19 @@ export function flashAbilityName(casterId, abilityId) {
 }
 
 /**
- * Process deaths and check battle end. Call AFTER animateEffects so death animations play first.
+ * Mark every fallen combatant defeated. Each defeat fires battle_character_defeated and queues the
+ * casts it triggers (see takeTriggeredCasts); the caller resolves those and sweeps again, since a
+ * triggered cast can kill in turn. Does NOT check the battle's end — that waits for the casts:
+ * the screen loops sweepDeaths → takeTriggeredCasts → resolveTriggeredCast, then checkBattleEnd.
+ * Call AFTER animateEffects so death animations play first.
  */
-export function processDeaths() {
+export function sweepDeaths() {
   const battle = currentRpgBattle.value;
   if (!battle) return;
 
-  // Fixpoint sweep: a defeat listener can kill OTHER combatants mid-sweep (a volatile passive
-  // detonating into its neighbors, a burn detonation on death) — including at indexes already
-  // visited. Re-sweep until a full pass finds no new deaths, so every chain victim gets its
-  // handleDeath (and battle_character_defeated) before the battle-end check. Bounded: each real
+  // Fixpoint sweep: a defeat listener can kill OTHER combatants mid-sweep (a burn detonation on
+  // death) — including at indexes already visited. Re-sweep until a full pass finds no new deaths,
+  // so every chain victim gets its handleDeath (and battle_character_defeated). Bounded: each real
   // death sets charState.defeated once; a death-defiance revive leaves the character alive.
   let sweepAgain = true;
   while (sweepAgain) {
@@ -666,8 +699,101 @@ export function processDeaths() {
       }
     }
   }
+}
 
-  checkBattleEnd();
+// ── Triggered abilities (meta.trigger) ──
+// An ability with a trigger is never cast on a turn: the battle fires it. `on_death` fires from the
+// holder as it falls, `on_any_death` from every living holder whenever anyone else falls. A defeat
+// only QUEUES the cast, so the screen can play it from where the body stood before resolving it.
+
+/**
+ * Whether the next death sweep will fire a triggered ability — lets the screen frame the field
+ * before the fallen leave it.
+ * @returns {boolean}
+ */
+export function hasPendingDeathTriggers() {
+  const battle = currentRpgBattle.value;
+  if (!battle) return false;
+  const all = [...battle.playerParty, ...battle.enemyParty];
+  const fallen = all.filter(id => !isCharAlive(id) && !battle.charState[id]?.defeated
+    && !battle.charState[id]?.mergedInto && getStatusStacks(id, 'death_defiance') <= 0);
+  if (!fallen.length) return false;
+  return fallen.some(id => triggeredAbilities(id, 'on_death').length > 0)
+    || all.some(id => isCharAlive(id) && triggeredAbilities(id, 'on_any_death').length > 0);
+}
+
+/**
+ * @param {string} charId @param {string} trigger
+ * @returns {string[]} ids of the character's abilities fired by that trigger
+ */
+function triggeredAbilities(charId, trigger) {
+  const abilities = game.getCharacter(charId)?.getAbilities() || {};
+  const ids = [];
+  for (const id in abilities) {
+    if (abilities[id].meta?.trigger === trigger) ids.push(id);
+  }
+  return ids;
+}
+
+/** @param {RpgBattle} battle @param {string} fallenId */
+function queueDeathTriggers(battle, fallenId) {
+  const queue = (battle.triggeredCasts ||= []);
+  for (const abilityId of triggeredAbilities(fallenId, 'on_death')) queue.push({ casterId: fallenId, abilityId });
+  for (const id of [...battle.playerParty, ...battle.enemyParty]) {
+    if (id === fallenId || !isCharAlive(id)) continue;
+    for (const abilityId of triggeredAbilities(id, 'on_any_death')) queue.push({ casterId: id, abilityId });
+  }
+}
+
+/**
+ * Take the triggered casts queued since the last call, oldest first.
+ * @returns {RpgTriggeredCast[]}
+ */
+export function takeTriggeredCasts() {
+  const battle = currentRpgBattle.value;
+  if (!battle?.triggeredCasts?.length) return [];
+  return battle.triggeredCasts.splice(0);
+}
+
+/**
+ * Work out a queued cast right before it plays: its ability and who it lands on. A single-target
+ * ability has nobody choosing for it, so it takes a random one from its pool. Null when the cast
+ * fizzles — the battle is over, the caster of an `on_any_death` ability fell in the meantime, or
+ * nobody is left to hit.
+ * @param {RpgTriggeredCast} cast
+ * @returns {{ ability: any, targetType: string, targetId: string | undefined, targets: string[] } | null}
+ */
+export function planTriggeredCast(cast) {
+  const battle = currentRpgBattle.value;
+  if (!battle || isFinished(battle)) return null;
+  const ability = game.getCharacter(cast.casterId)?.getAbility(cast.abilityId);
+  if (!ability) return null;
+  if (ability.meta.trigger !== 'on_death' && !isCharAlive(cast.casterId)) return null;
+  const targetType = ability.meta.target || 'enemy';
+  /** @type {string | undefined} */
+  let targetId;
+  if (targetType === 'enemy' || targetType === 'ally' || targetType === 'self_and_ally' || targetType === 'any') {
+    const pool = targetType === 'enemy' ? getAliveEnemies(cast.casterId)
+      : targetType === 'any' ? [...getAliveEnemies(cast.casterId), ...getAliveAllies(cast.casterId)]
+        : getAliveAllies(cast.casterId).filter(id => targetType !== 'ally' || id !== cast.casterId);
+    targetId = pool[Math.floor(Math.random() * pool.length)];
+  }
+  const targets = resolveTargets(cast.casterId, targetType, targetId).filter(id => isCharAlive(id));
+  if (!targets.length) return null;
+  return { ability, targetType, targetId, targets };
+}
+
+/**
+ * Resolve a triggered cast through the ability pipeline (results are logged and floated inside).
+ * @param {RpgTriggeredCast} cast @param {string} [targetId] the pick from planTriggeredCast
+ * @returns {RpgEffectResult[]}
+ */
+export function resolveTriggeredCast(cast, targetId) {
+  const battle = currentRpgBattle.value;
+  if (!battle) return [];
+  const trigger = game.getCharacter(cast.casterId)?.getAbility(cast.abilityId)?.meta?.trigger;
+  battle.log.push({ turn: battle.turn, actorId: cast.casterId, abilityId: cast.abilityId, trigger });
+  return resolveAbility(cast.casterId, cast.abilityId, targetId, { triggered: true });
 }
 
 // ── Death handling ──
@@ -697,6 +823,7 @@ export function handleDeath(characterId) {
   endChannelsBy(characterId);
 
   game.trigger('battle_character_defeated', characterId, cs.side);
+  queueDeathTriggers(battle, characterId);
 }
 
 // ── Enemy spawning / scaling ──
@@ -796,6 +923,7 @@ export function advanceWave() {
   for (const id of ids) {
     battle.charState[id] = { side: 'enemy', battleIndex: 0, abilities: {}, defeated: false, bonusUsed: 0 };
   }
+  assignBattleIndices(ids);
 
   for (const id of ids) initCombatantTracking(id);
 

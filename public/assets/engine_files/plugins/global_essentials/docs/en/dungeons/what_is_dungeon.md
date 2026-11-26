@@ -15,8 +15,9 @@ When you create a dungeon, you choose its **type**:
  - **Map** – an explorable 2D map with rooms, paths, fog of war, and clickable encounters.  
  - **Screen** – a background image (or “scene”) with hotspots the player can interact with. A Screen dungeon without rooms plays in one implicit room with the special ID `main`. Give it rooms and doors, and each room shows its own picture with its own hotspots, while the player moves between rooms on a room map, as in a Text dungeon.  
  - **Text** – a text‑based dungeon where navigation, encounters, and choices are all driven by narrative.
+ - **Travel** – a place of separate rooms, each with its own picture, reached by picking spots on one map picture. See ->dungeons.travel_dungeons.
 
-Under the hood, all three work the same way: the dungeon is made of **rooms**, **encounters**, and **scripted content**, just presented differently.
+Under the hood, all four work the same way: the dungeon is made of **rooms**, **encounters**, and **scripted content**, just presented differently.
 
 ## Rooms: The Spaces Inside a Dungeon
 

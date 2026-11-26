@@ -4,7 +4,7 @@ import { useStorage } from '@vueuse/core';
 import { Editor } from '../../editor';
 import gsap from 'gsap';
 import type { EditorCustomPopupProps } from '../../editor';
-import { useCharacterAnimation } from '../../../composables/useCharacterAnimation';
+import { useCharacterAnimation, DEFAULT_ENTER_DURATION, DEFAULT_ENTER_DELAY } from '../../../composables/useCharacterAnimation';
 import { loadCharacterImages } from '../../../shared/utils/characterImageLoader';
 import type { CharacterSceneSlotObject } from '../../../schemas/characterSceneSlotSchema';
 import { CharacterSceneSlotSchema } from '../../../schemas/characterSceneSlotSchema';
@@ -423,7 +423,7 @@ function handlePlayEnter() {
   animationControls.playEnter();
 
   // Reset to default state after animation completes
-  const duration = (localItem.value.enter_duration ?? 0.5) + (localItem.value.enter_delay ?? 0);
+  const duration = (localItem.value.enter_duration ?? DEFAULT_ENTER_DURATION) + (localItem.value.enter_delay ?? DEFAULT_ENTER_DELAY);
   gsap.delayedCall(duration, () => {
     if (characterElementRef.value && contentRef.value) {
       // Reset element to default state
@@ -699,23 +699,23 @@ onBeforeUnmount(() => {
               <div v-if="localItem.enter && localItem.enter !== 'none'" class="animation-properties">
                 <div class="control-item-with-core">
                   <div class="control-label-row">
-                    <label>Duration: {{ (localItem.enter_duration ?? 0.5).toFixed(2) }}s <code class="prop-key">enter_duration</code></label>
+                    <label>Duration: {{ (localItem.enter_duration ?? DEFAULT_ENTER_DURATION).toFixed(2) }}s <code class="prop-key">enter_duration</code></label>
                     <span v-if="coreItem && localItem.enter_duration === undefined" class="core-value-indicator">
-                      (core: {{ (coreItem.enter_duration ?? 0.5).toFixed(2) }}s)
+                      (core: {{ (coreItem.enter_duration ?? DEFAULT_ENTER_DURATION).toFixed(2) }}s)
                     </span>
                   </div>
-                  <Slider :modelValue="localItem.enter_duration ?? 0.5"
+                  <Slider :modelValue="localItem.enter_duration ?? DEFAULT_ENTER_DURATION"
                     @update:modelValue="(v) => localItem.enter_duration = Array.isArray(v) ? v[0] : v" :min="0.1"
                     :max="3" :step="0.1" />
                 </div>
                 <div class="control-item-with-core">
                   <div class="control-label-row">
-                    <label>Delay: {{ (localItem.enter_delay ?? 0).toFixed(2) }}s <code class="prop-key">enter_delay</code></label>
+                    <label>Delay: {{ (localItem.enter_delay ?? DEFAULT_ENTER_DELAY).toFixed(2) }}s <code class="prop-key">enter_delay</code></label>
                     <span v-if="coreItem && localItem.enter_delay === undefined" class="core-value-indicator">
-                      (core: {{ (coreItem.enter_delay ?? 0).toFixed(2) }}s)
+                      (core: {{ (coreItem.enter_delay ?? DEFAULT_ENTER_DELAY).toFixed(2) }}s)
                     </span>
                   </div>
-                  <Slider :modelValue="localItem.enter_delay ?? 0"
+                  <Slider :modelValue="localItem.enter_delay ?? DEFAULT_ENTER_DELAY"
                     @update:modelValue="(v) => localItem.enter_delay = Array.isArray(v) ? v[0] : v" :min="0" :max="2"
                     :step="0.1" />
                 </div>

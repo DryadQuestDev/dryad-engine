@@ -27,6 +27,14 @@ export const BaseStatusSchema = {
             art_scale: { type: 'number', tooltip: 'Scale multiplier for static art in this view. 1 = native.' },
         }
     },
+    hit_areas: {
+        type: 'schema[]', tooltip: 'The part of the body that takes clicks, per view, always centred on the body\'s middle line: where the player clicks to talk to the character in a room or to target them in a battle. Drag the box in the Art Manager\'s Hit Area tab. A view without an entry uses the default view\'s box; with none at all, the middle 60% of the body at full height.', objects: {
+            view: { type: 'chooseOne', fromFile: 'character_views', tooltip: 'View this box applies to (e.g. back). _default or empty = default view.' },
+            y: { type: 'number', tooltip: 'Top edge, in % of the body\'s square (a square as tall as the slot, centred on it).' },
+            width: { type: 'number', tooltip: 'Width, in % of the body\'s square. The box is centred on the middle line.' },
+            height: { type: 'number', tooltip: 'Height, in % of the body\'s square.' },
+        }
+    },
 } as const satisfies Schema;
 
 export type BaseStatusObject = SchemaToType<typeof BaseStatusSchema>;
@@ -54,7 +62,7 @@ export const CharacterStatusSchema = {
     duration: { type: 'number', tooltip: 'How long the status lasts. -1 = permanent (default). Interpretation depends on the game/plugin (e.g. clock turns in battle).' },
     multi_stack: { type: 'boolean', tooltip: 'If true, each apply creates an independent instance with its own duration (DD-style). If false, reapply refreshes the single instance.' },
     duration_increment: { type: 'boolean', show: { multi_stack: '$falsy' }, tooltip: 'Single-stack only: reapplying adds the new duration to the existing one (accumulate) instead of refreshing to the max.' },
-    group_id: { type: 'string', tooltip: 'Mutual-exclusion group. Applying this status removes any other status sharing this group_id first, so ranked variants replace each other (e.g. small_blessing / big_blessing). Works no matter how the status is applied (status action, consumable, battle effect).' },
+    group_id: { type: 'chooseOne', fromFile: 'status_groups', tooltip: 'Mutual-exclusion group from the Status Groups tab. Applying this status removes any other status of the same group first, so ranked variants replace each other (e.g. small_blessing / big_blessing). Works no matter how the status is applied (status action, consumable, battle effect).' },
     image: { type: 'file', fileType: 'image', tooltip: 'Image to display for the status effect.' },
     polarity: { type: 'chooseOne', options: ['positive', 'neutral', 'negative'], tooltip: 'Visual indicator for the status: positive (green), neutral (gray), negative (red).' },
     is_hidden: { type: 'boolean', tooltip: 'If true, this status is hidden from the UI but still exists in data.' },

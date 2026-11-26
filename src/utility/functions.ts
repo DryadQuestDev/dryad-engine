@@ -1,3 +1,4 @@
+import { extractActionNames, extractFlagWrites, extractLinks, extractQuests } from './contentLinks';
 import { jsonrepair } from "jsonrepair";
 import { getFileExtensions } from "./schema";
 /**
@@ -158,8 +159,13 @@ export function parseText(text: string): Record<string, any>[] {
         //main logic
         switch (paragraphType) {
             case "^": {
+                // A room's own {…} (if, active, active_hint) becomes a line of its own, "^room_id". Taken
+                // off before the id is read: left on, it would be part of every id beneath the room.
+                const roomParams = paragraphContent.match(/\{.*\}\s*$/);
+                if (roomParams) paragraphContent = paragraphContent.slice(0, roomParams.index);
                 paragraphContent = paragraphContent.replace(".", "").trim();
                 room_id = paragraphContent;
+                if (roomParams) arr.push({ id: "^" + room_id, val: "", params: roomParams[0].trim() });
             } break;
 
             case "#": {
@@ -380,6 +386,20 @@ function finalizeParsedObject(obj: any, codeBlockPlaceholders: string[]): any {
     // Remove val property if it's an empty string
     if (obj.val === "") {
         delete obj.val;
+    }
+
+    // Where the paragraph can lead, which quest logs it adds, which flags it sets and which actions it runs, as data: the game's content graph is built from these.
+    if (typeof obj.val === 'string' && typeof obj.id === 'string' && (obj.id[0] === '#' || obj.id[0] === '@')) {
+        if (obj.id[0] === '#') {
+            const links = extractLinks(obj.val);
+            if (links.length) obj.links = links;
+        }
+        const quests = extractQuests(obj.val);
+        if (quests.length) obj.quests = quests;
+        const flags = extractFlagWrites(obj.val);
+        if (flags.length) obj.flags = flags;
+        const actions = extractActionNames(obj.val);
+        if (actions.length) obj.actions = actions;
     }
 
     if (obj.params && typeof obj.params === 'string') {

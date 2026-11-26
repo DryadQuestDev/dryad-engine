@@ -70,11 +70,11 @@ export const CharacterSceneSlotSchema = {
         defaultValue: 'inherit',
         options: [
             'inherit', 'none', 'blink', 'bounce', 'breathe', 'float', 'ghost', 'glitch', 'glow', 'hop', 'jitter', 'lean',
-            'nod', 'pan', 'pulse', 'rock', 'rotate', 'shake', 'shimmy', 'slumped', 'sway', 'wave', 'wiggle'
+            'nod', 'pan', 'pulse', 'rock', 'rotate', 'shake', 'shimmy', 'slumped', 'sway', 'tipsy', 'wave', 'wiggle'
         ]
     },
-    idle_duration: { type: 'number', tooltip: 'Duration of one loop cycle in seconds.', defaultValue: 0, step: 0.1, show: { idle: ['float', 'sway', 'pulse', 'rotate', 'breathe', 'ghost', 'shake', 'pan', 'bounce', 'hop', 'rock', 'nod', 'lean', 'shimmy', 'wave', 'jitter', 'blink', 'glow', 'wiggle', 'glitch', 'slumped'] } },
-    idle_intensity: { type: 'number', tooltip: 'Loop animation intensity (0.0 = subtle, 1.0 = strong).', defaultValue: 0, step: 0.1, show: { idle: ['float', 'sway', 'pulse', 'rotate', 'breathe', 'ghost', 'shake', 'pan', 'bounce', 'hop', 'rock', 'nod', 'lean', 'shimmy', 'wave', 'jitter', 'blink', 'glow', 'wiggle', 'glitch', 'slumped'] } },
+    idle_duration: { type: 'number', tooltip: 'Duration of one loop cycle in seconds.', defaultValue: 0, step: 0.1, show: { idle: ['float', 'sway', 'pulse', 'rotate', 'breathe', 'ghost', 'shake', 'pan', 'bounce', 'hop', 'rock', 'nod', 'lean', 'shimmy', 'wave', 'jitter', 'blink', 'glow', 'wiggle', 'glitch', 'slumped', 'tipsy'] } },
+    idle_intensity: { type: 'number', tooltip: 'Loop animation intensity (0.0 = subtle, 1.0 = strong).', defaultValue: 0, step: 0.1, show: { idle: ['float', 'sway', 'pulse', 'rotate', 'breathe', 'ghost', 'shake', 'pan', 'bounce', 'hop', 'rock', 'nod', 'lean', 'shimmy', 'wave', 'jitter', 'blink', 'glow', 'wiggle', 'glitch', 'slumped', 'tipsy'] } },
 
     // Filter Effects
     brightness: { type: 'number', tooltip: 'Brightness adjustment (1.0 = normal).', defaultValue: 1, step: 0.1 },

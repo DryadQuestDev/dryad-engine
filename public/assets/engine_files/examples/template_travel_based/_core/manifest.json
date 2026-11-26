@@ -1,0 +1,21 @@
+{
+  "load_order": -9999999,
+  "plugins": [
+    "global_essentials"
+  ],
+  "starting_state": "exploration",
+  "id": "template_travel_based",
+  "name": "Travel map",
+  "version": "0.0.1",
+  "description": "<p>The player picks places on a map, and each place has its own picture and people to talk to.</p>",
+  "cover_assets": [
+    "assets/engine_files/template_assets/maps/riko_travel_map.webp"
+  ],
+  "starting_room": "template.bedroom",
+  "scripts": [
+    "assets/engine_files/examples/template_travel_based/_core/scripts/main.mjs"
+  ],
+  "css": [
+    "assets/engine_files/examples/template_travel_based/_core/css/main.css"
+  ]
+}

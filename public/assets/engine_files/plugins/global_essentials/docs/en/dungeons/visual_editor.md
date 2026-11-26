@@ -45,7 +45,12 @@ The checks know what every action takes because each action describes its own va
 
 - **Suggestions** open by themselves inside `{…}`, `if{…}`, and after `|`, `[[` and `[`: actions with their help line, then whatever the action takes – assets with thumbnails, characters with faces, slots after `->`, attribute values after `=`, scenes and `&anchors`, flags, conditions, placeholders. **Ctrl+Space** suggests anywhere, including a speaker at the start of a paragraph. ↑↓ choose, Tab or Enter insert (Ctrl+Z undoes it), Esc closes the list.
 - **Hover** an id for a moment to see what it is: its name, picture, and where it comes from.
-- **Ctrl+click** an id to go to it: a scene, anchor or room scrolls to its block; an asset, character, item or record opens its tab (the dungeon is saved first).
+- **Links:** every id that leads somewhere shows as a chip, and a **click** opens it. **Alt+click** puts the caret in it to edit it instead.
+  - A scene, `&anchor`, room or `|$template|` is tinted and underlined; a click scrolls to its block, in this dungeon or another. Scenes are linked wherever an action takes one (`{scene}`, `{choices}`, a script's own action).
+  - A character is a name tag: a speaker tag, or an id in an action (`{actor: "alice->pos2"}`). A click opens its template.
+  - Any other entry, such as an asset, sound, item, actor slot or a `[[record]]` link, is tinted in the color around it. A click opens its tab on that exact entry.
+  - Opening another tab saves the dungeon first.
+- **←** in the header comes back from any of these jumps, to where you were reading (see ->introduction.first_15_minutes).
 
 Suggestions can be switched off under **Typing** in the toolbar, next to curly quotes and en dashes.
 

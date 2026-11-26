@@ -1,17 +1,17 @@
 import { Global } from '../global/global';
 import { getImageDimensions } from '../utility/functions';
-import { buildContentParsed, sourceHash } from '../utility/contentParsed';
+import { buildContentParsed, roomPicturesOf, sourceHash, type PictureSize } from '../utility/contentParsed';
 
 /**
- * A dungeon's content_parsed.json is generated from its content_raw.txt and config.json and carries
- * a hash of both. Text edited outside the editor (an AI, VS Code, a Docs pipeline) no longer
+ * A dungeon's content_parsed.json is generated from its content_raw.txt and config.json (plus the room
+ * pictures its rooms.json names, whose sizes it records) and carries a hash of them. Text edited outside the editor (an AI, VS Code, a Docs pipeline) no longer
  * matches it, and these regenerate the parsed file from the text. Dev boot, the editor opening a
  * game and export run them, so a game can't ship content its text no longer says. Hosts that can't
  * stat files (web) skip the check.
  */
 
 type FileStamp = { mtimeMs: number; size: number };
-type CachedHash = { raw: FileStamp; config: FileStamp | null; hash: string };
+type CachedHash = { raw: FileStamp; config: FileStamp | null; rooms: FileStamp | null; hash: string };
 
 // Per machine: the hash a file pair had at a given time and size, so a boot where nothing changed
 // only stats the files instead of reading and hashing every dungeon's text.
@@ -26,27 +26,49 @@ function dungeonDir(gameId: string, layer: string, dungeonId: string): string {
   return `games_files/${gameId}/${layer}/dungeons/${dungeonId}`;
 }
 
-type Source = { hash: string; raw?: string; configText?: string | null };
+type Source = { hash: string; raw?: string; configText?: string | null; roomPictures?: string[] };
 
 /** The layer's source hash, read from the cache while its files are untouched; null without text or stat. */
 async function sourceOf(dir: string): Promise<Source | null> {
   const global = Global.getInstance();
-  const [rawStamp, configStamp] = await Promise.all([
+  const [rawStamp, configStamp, roomsStamp] = await Promise.all([
     global.statFile(`${dir}/content_raw.txt`),
     global.statFile(`${dir}/config.json`),
+    global.statFile(`${dir}/rooms.json`),
   ]);
   if (!rawStamp) return null;
   const key = HASH_CACHE_PREFIX + dir;
   try {
     const cached = JSON.parse(localStorage.getItem(key) || 'null') as CachedHash | null;
-    if (cached && sameStamp(cached.raw, rawStamp) && sameStamp(cached.config, configStamp)) return { hash: cached.hash };
+    if (cached && sameStamp(cached.raw, rawStamp) && sameStamp(cached.config, configStamp) && sameStamp(cached.rooms, roomsStamp)) return { hash: cached.hash };
   } catch { /* a corrupt entry is a miss */ }
   const raw = await global.readText(`${dir}/content_raw.txt`);
   if (raw === null || raw === undefined) return null;
   const configText = configStamp ? await global.readText(`${dir}/config.json`) : null;
-  const hash = sourceHash(raw, configText ?? '');
-  localStorage.setItem(key, JSON.stringify({ raw: rawStamp, config: configStamp, hash } satisfies CachedHash));
-  return { hash, raw, configText };
+  const roomPictures = await roomPicturesIn(dir, !!roomsStamp);
+  const hash = sourceHash(raw, configText ?? '', roomPictures);
+  localStorage.setItem(key, JSON.stringify({ raw: rawStamp, config: configStamp, rooms: roomsStamp, hash } satisfies CachedHash));
+  return { hash, raw, configText, roomPictures };
+}
+
+/** The pictures the layer's rooms name. */
+async function roomPicturesIn(dir: string, exists: boolean): Promise<string[]> {
+  if (!exists) return [];
+  return roomPicturesOf(await Global.getInstance().readText(`${dir}/rooms.json`).catch(() => null));
+}
+
+/** Each room picture's size, measured once here so the game never has to. A picture that cannot be read is left out. */
+async function pictureSizesOf(pictures: string[], onMissingImage?: (image: string) => void): Promise<Record<string, PictureSize>> {
+  const sizes: Record<string, PictureSize> = {};
+  await Promise.all(pictures.map(async (image) => {
+    try {
+      const { width, height } = await getImageDimensions(image);
+      sizes[image] = { width, height };
+    } catch {
+      onMissingImage?.(image);
+    }
+  }));
+  return sizes;
 }
 
 async function mapSizeOf(config: Record<string, any>, onMissingImage?: (image: string) => void) {
@@ -70,7 +92,8 @@ async function regenerate(dir: string, source: Source, onMissingImage?: (image: 
   try {
     config = configText ? JSON.parse(configText) : {};
   } catch { /* a broken config parses as none */ }
-  const lines = buildContentParsed(raw, config, await mapSizeOf(config, onMissingImage), { hash: source.hash });
+  const roomPictures = source.roomPictures ?? await roomPicturesIn(dir, await global.pathExists(`${dir}/rooms.json`));
+  const lines = buildContentParsed(raw, config, await mapSizeOf(config, onMissingImage), { hash: source.hash }, await pictureSizesOf(roomPictures, onMissingImage));
   await global.writeJson(`${dir}/content_parsed.json`, lines);
   return lines;
 }
@@ -88,7 +111,8 @@ export async function writeContentParsed(
   if (!source) {
     // A new dungeon has its config before any text: it still needs its `_config_` entry.
     const configText = await Global.getInstance().readText(`${dir}/config.json`).catch(() => null);
-    source = { hash: sourceHash('', configText ?? ''), raw: '', configText };
+    const roomPictures = await roomPicturesIn(dir, await Global.getInstance().pathExists(`${dir}/rooms.json`));
+    source = { hash: sourceHash('', configText ?? '', roomPictures), raw: '', configText, roomPictures };
   }
   await regenerate(dir, source, onMissingImage);
 }

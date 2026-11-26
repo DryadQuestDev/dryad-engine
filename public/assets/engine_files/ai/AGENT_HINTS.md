@@ -104,7 +104,7 @@ Use this pattern for game UI:
 ```
 
 ### Heavy effects need a still version
-A `filter`, `backdrop-filter` or canvas that changes every frame redraws everything it covers every frame, which costs a slow machine its frame rate. Give each one a still version under `body.reduced-effects` (the engine's Visual effects: Reduced setting), or read `game.getEngineSetting('visual_effects') === 'reduced'` in script.
+A `filter`, `backdrop-filter` or canvas that changes every frame redraws everything it covers every frame, which costs a slow machine its frame rate. Give each one a still version under `body.reduced-effects` (the engine's Graphics setting at Medium or Low), or read `game.getEngineSetting('visual_effects') !== 'full'` in script. Low (`minimal`) also stops idle loops and adds `body.minimal-effects`, the hook for your own looping motion.
 
 ### Custom Buttons (avoid PrimeVue for game UI)
 ```css
@@ -157,7 +157,7 @@ A `filter`, `backdrop-filter` or canvas that changes every frame redraws everyth
 // Navigation
 game.setState("game_state", "component_id");
 game.nextScene();
-game.exitScene();
+game.exitEvent();
 game.enter("room_id");
 
 // Characters

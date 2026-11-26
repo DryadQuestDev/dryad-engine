@@ -129,9 +129,78 @@ export function currentRunId(gameId: string): string {
   return localStorage.getItem(`${RUN_KEY_PREFIX}${gameId}`) || newRunId(gameId);
 }
 
+/**
+ * Scene starts: the first paragraph played of each of the last few scenes, saved like a checkpoint
+ * in a slot of its own, so Replay scene reaches it however far the ring has moved on. A scene is a
+ * `#room.scene` of a dungeon. Kept per run, newest first.
+ */
+const SCENE_SLOTS = 3;
+const SCENE_SLOT_PREFIX = '__dev_scene_start_';
+const SCENE_META_PREFIX = 'dev_scene_starts_';
+
+interface SceneStart {
+  scene: string;
+  slot: string;
+  /** The ring checkpoint taken with it. */
+  serial: number;
+}
+
+/** `prologue|#1.road` for any paragraph of that scene. */
+export function sceneKeyOf(dungeonId: string, sceneId: string): string {
+  return `${dungeonId}|${sceneId.split('.').slice(0, 2).join('.')}`;
+}
+
+function readSceneStarts(gameId: string): SceneStart[] {
+  try {
+    const meta = JSON.parse(localStorage.getItem(`${SCENE_META_PREFIX}${gameId}`) || 'null');
+    if (meta?.run === currentRunId(gameId) && Array.isArray(meta.starts)) return meta.starts;
+  } catch { /* corrupt: no scene starts */ }
+  return [];
+}
+
+/** Claim the slot for a scene start, right after nextCheckpointSlot claimed its checkpoint. */
+export function claimSceneStart(gameId: string, scene: string): string {
+  const starts = readSceneStarts(gameId);
+  const reused = starts.find(start => start.scene === scene) ?? (starts.length >= SCENE_SLOTS ? starts[starts.length - 1] : null);
+  let slot = reused?.slot;
+  for (let i = 0; !slot; i++) {
+    const name = `${SCENE_SLOT_PREFIX}${i}__`;
+    if (!starts.some(start => start.slot === name)) slot = name;
+  }
+  const next = [{ scene, slot, serial: readMeta(gameId).seq - 1 }, ...starts.filter(start => start !== reused)];
+  localStorage.setItem(`${SCENE_META_PREFIX}${gameId}`, JSON.stringify({ run: currentRunId(gameId), starts: next }));
+  ringVersion.value++;
+  return slot;
+}
+
+/** Slot holding the start of `scene`, or of the newest scene when null. Reactive inside a computed. */
+export function sceneStartSlot(gameId: string, scene: string | null): string | null {
+  void ringVersion.value;
+  const starts = readSceneStarts(gameId);
+  return (scene === null ? starts[0] : starts.find(start => start.scene === scene))?.slot ?? null;
+}
+
+/**
+ * A scene start loaded to be replayed is its ring checkpoint replayed: the ring drops it and
+ * everything newer. A start the ring no longer holds leaves nothing to step back to.
+ */
+function syncSceneStartOnLoad(gameId: string, slot: string, replay: boolean): void {
+  const start = readSceneStarts(gameId).find(entry => entry.slot === slot);
+  const meta = readMeta(gameId);
+  const back = start ? meta.seq - 1 - start.serial : -1;
+  if (replay && start && back >= 0 && back < meta.count) {
+    writeMeta(gameId, { head: wrap(start.serial), count: meta.count - back - 1, seq: start.serial });
+    listener?.({ type: 'load', gameId, slot, replay: start.serial, back });
+  } else {
+    writeMeta(gameId, { ...meta, count: 0 });
+    listener?.({ type: 'load', gameId, slot, replay: null, back: 0 });
+  }
+}
+
 /** Forget every checkpoint, so stepping back can never reach into another run. */
 export function resetCheckpoints(gameId: string, loadedSlot?: string): void {
   localStorage.removeItem(metaKey(gameId));
+  localStorage.removeItem(`${SCENE_META_PREFIX}${gameId}`);
   newRunId(gameId);
   ringVersion.value++;
   listener?.({ type: 'run', gameId, slot: loadedSlot });
@@ -144,6 +213,10 @@ export function resetCheckpoints(gameId: string, loadedSlot?: string): void {
  * landing on the same one twice. Any save outside the dev slots starts a different run.
  */
 export function syncCheckpointsOnLoad(gameId: string, slot: string, replay: boolean): void {
+  if (slot.startsWith(SCENE_SLOT_PREFIX)) {
+    syncSceneStartOnLoad(gameId, slot, replay);
+    return;
+  }
   const index = slotIndex(slot);
   if (index === null) {
     if (slot !== DEV_AUTO_SAVE_SLOT) {

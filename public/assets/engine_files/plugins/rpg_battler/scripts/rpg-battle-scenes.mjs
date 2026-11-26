@@ -9,12 +9,12 @@
 // Playing another scene would overwrite that parked scene, and the bark's exit would
 // null it — dead-ending the story after the battle. So the first scene of a session
 // snapshots the parked context (game.captureSceneContext) and the session's end restores
-// it synchronously from the `event_end` listener, before the engine's exitScene can
+// it synchronously from the `event_idle` listener, before the engine's exitEvent can
 // reach triggerEvent — no room event can fire in the gap.
 //
 // Scenes support full DryadScript flow (multiple paragraphs, choices, branches): while a
 // queued scene is on screen its internal playScene advances pass the interceptor through,
-// and the session only moves on when the whole scene exits and fires `event_end`.
+// and the session only moves on when the whole scene exits and fires `event_idle`.
 // Fades come from the engine: the dialogue fades in on scene start and the engine's
 // graceful exit fades it out while actors play their slot exit animations.
 
@@ -74,7 +74,7 @@ export function teardownBattleScenes() {
     sceneQueue.length = 0;
     if (scenePlaying) {
         tearingDown = true;
-        game.exitScene(true, true);
+        game.exitEvent(true, true);
         tearingDown = false;
         scenePlaying = false;
     }
@@ -123,7 +123,7 @@ function pump() {
     game.playScene(next.ref, next.dungeonId, { root: false });
     pumping = false;
     // A failed playScene (bad id) logs its own error and leaves the current scene id
-    // untouched — detect it so the gate never deadlocks waiting for an event_end.
+    // untouched — detect it so the gate never deadlocks waiting for an event_idle.
     const current = game.getCurrentSceneId();
     if (!current || current === savedCtx?.sceneId) {
         console.warn(`rpg_battler: battle scene "${next.ref}" did not start - skipping`);
@@ -144,7 +144,7 @@ function finishSession() {
         sessionActive = false;
         savedCtx = null;
     }
-    // The bark's playScene/exitScene flipped these; a running battle needs them back.
+    // The bark's playScene/exitEvent flipped these; a running battle needs them back.
     if (currentRpgBattle.value) {
         game.setState('hide_events', true);
         game.setState('block_party_inventory', true);
@@ -166,19 +166,19 @@ game.on('scene_play_before', (sceneId, dungeonId) => {
     return false;
 }, -9999);
 
-game.on('event_end', () => {
+game.on('event_idle', () => {
     if (!sessionActive || tearingDown) return;
     scenePlaying = false;
     if (sceneQueue.length) {
         // Between scenes: NO restore — a wholesale slot replacement would destroy the
         // identity of actors still animating out, breaking the revive-in-place path.
         // triggerEvent stays suppressed because pump runs synchronously right here,
-        // so the next scene is already current when exitScene reaches it.
+        // so the next scene is already current when exitEvent reaches it.
         pump();
         return;
     }
     // Session over: put the interrupted story scene back. Synchronous restore:
-    // exitScene's triggerEvent sees the parked scene id and bails.
+    // exitEvent's triggerEvent sees the parked scene id and bails.
     if (savedCtx) game.restoreSceneContext(savedCtx);
     finishSession();
 });

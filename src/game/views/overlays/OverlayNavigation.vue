@@ -13,6 +13,7 @@ import gsap from 'gsap';
 import TextEncounter from '../TextEncounter.vue';
 import TextMap from '../TextMap.vue';
 import DialogueDisplay from './DialogueDisplay.vue';
+import RoomBar from '../RoomBar.vue';
 
 const global = Global.getInstance();
 const game = Game.getInstance();
@@ -111,6 +112,9 @@ function advanceScene() {
 // [nw] auto-advance. Armed by the typing animation when the text ends; dropped when the scene
 // changes underneath it or the same guards that stop a click from advancing are up.
 let autoAdvanceTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** How long the dev "Skip read" shows a read paragraph before it moves on. */
+const SKIP_READ_SECONDS = 0.05;
 
 function cancelAutoAdvance() {
   if (autoAdvanceTimer !== null) {
@@ -359,10 +363,11 @@ watch(processedEventContent, (newContent) => {
   if (isScene && newContent) {
     // Check if this scene has already been animated
     const alreadyAnimated = currentSceneId === animatedSceneId;
+    const skipRead = !!currentSceneId && game.dungeonSystem.skipReadSceneId.value === currentSceneId;
 
     // A paragraph behind a hide_dialogue box has nobody to type for: count it revealed at once,
     // so one press advances and an [nw] delay runs from the moment the paragraph appears.
-    if (alreadyAnimated || isDialogueHidden.value) {
+    if (alreadyAnimated || isDialogueHidden.value || skipRead) {
       // Skip animation, show content instantly
       typingAnimation.reset();
       game.dungeonSystem.currentSceneIdAnimated.value = currentSceneId;
@@ -374,7 +379,8 @@ watch(processedEventContent, (newContent) => {
       // quote: the resolver writes single-quoted attributes, but a save round trip hands the text
       // back with double quotes.
       const noWait = /data-tag=["']nw["'](?:\s+data-value=["']([^"']+)["'])?/.exec(newContent);
-      if (noWait) scheduleAutoAdvance(noWait[1] ? parseFloat(noWait[1]) : 0);
+      if (skipRead) scheduleAutoAdvance(SKIP_READ_SECONDS);
+      else if (noWait) scheduleAutoAdvance(noWait[1] ? parseFloat(noWait[1]) : 0);
     } else {
       // Play animation
       showAnimatedContinueIndicator.value = false;
@@ -386,6 +392,14 @@ watch(processedEventContent, (newContent) => {
     typingAnimation.reset();
   }
 }, { immediate: true });
+
+// Two read paragraphs in a row with the same text leave the content as it was, so the watch above
+// never sees the second one.
+watch(() => game.dungeonSystem.skipReadSceneId.value, (sceneId) => {
+  if (sceneId && sceneId === game.dungeonSystem.currentSceneId.value && !typingAnimation.isAnimating.value) {
+    scheduleAutoAdvance(SKIP_READ_SECONDS);
+  }
+});
 
 // A click on the event box does something when it advances a single-continue scene, or while the
 // text is still typing or parked on a [w] — even a scene that ends in branch choices is clickable
@@ -437,6 +451,8 @@ const hasRoomMap = computed(() => {
   return dungeon?.dungeon_type === 'screen' && dungeon.rooms.size > 1;
 });
 const isFullMapOpen = ref(false);
+// A travel dungeon moves by its travel map and the room bar: it has no doors to draw arrows for.
+const isTravelDungeon = computed(() => game.dungeonSystem.currentDungeon.value?.dungeon_type === 'travel');
 
 function navigateToNeighbor(neighborRoom: any) {
   if (game.coreSystem.getState('disable_ui')) {
@@ -473,9 +489,10 @@ const overEncumberedLabel = computed(() => global.getString('over_encumbered_lab
        fade-out animate it themselves before flipping hide_events (the content is torn
        down synchronously on exit, so a leave transition would show the wrong text). -->
   <Transition name="overlay-fade">
-  <div v-if="!game.coreSystem.getState('hide_events')" :id="COMPONENT_ID" class="overlay"
+  <!-- Gone at once while a travel map is up: the map fades in, and the box must not show under it. -->
+  <div v-if="!game.coreSystem.getState('hide_events') && !game.dungeonSystem.travelMap.value" :id="COMPONENT_ID" class="overlay"
     :class="[game.dungeonSystem.currentDungeon.value?.dungeon_type, {
-      'overlay-closing': game.dungeonSystem.isSceneClosing.value,
+      'overlay-closing': game.dungeonSystem.isEventClosing.value,
       'has-side-column': isTextDungeon && !isEventLayerHidden
     }]">
 
@@ -588,7 +605,7 @@ const overEncumberedLabel = computed(() => global.getString('over_encumbered_lab
               <!-- Map/Screen dungeon: original layout -->
               <div class="encounter-content-layout">
                 <!-- Direction arrows for room navigation -->
-                <div class="direction-arrows" v-if="game.dungeonSystem.currentDungeon.value?.dungeon_type !== 'screen' || hasRoomMap">
+                <div class="direction-arrows" v-if="!isTravelDungeon && (game.dungeonSystem.currentDungeon.value?.dungeon_type !== 'screen' || hasRoomMap)">
                   <template v-for="neighbor in game.dungeonSystem.currentRoom.value?.neighborsWithDirection"
                     :key="neighbor.angle">
                     <div class="direction-arrow" :style="{ '--rotation': neighbor.angle + 'deg' }"
@@ -601,6 +618,7 @@ const overEncumberedLabel = computed(() => global.getString('over_encumbered_lab
                 <TextMap v-if="hasRoomMap" mode="mini" class="screen-mini-map"
                   @openFullMap="isFullMapOpen = true" @closeFullMap="isFullMapOpen = false" />
               </div>
+              <RoomBar v-if="isTravelDungeon && !game.dungeonSystem.selectedEncounter.value" />
             </div>
             <!-- flash (scene + encounter): follows the text inside .content-scroll, so a long run of
                  notices scrolls with the text under the one scrollbar instead of squeezing it out.
@@ -669,7 +687,7 @@ const overEncumberedLabel = computed(() => global.getString('over_encumbered_lab
   opacity: 0;
 }
 
-/* Graceful scene exit (dungeonSystem.isSceneClosing): the dialogue fades out while
+/* Graceful scene exit (dungeonSystem.isEventClosing): the dialogue fades out while
    actors play their exit animations; input is ignored until the teardown lands. */
 .overlay.overlay-closing {
   opacity: 0;

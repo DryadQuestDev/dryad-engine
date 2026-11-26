@@ -106,13 +106,11 @@ function resolveLocale(key: string): string | null {
   return null;
 }
 
-// Apply-button label, keyed by the inventory's interaction type (e.g. 'craft' → "apply_button.craft").
-// Falls back to the generic "apply_button" for plain loot or an undefined interaction type.
-const applyLabel = computed(() => {
-  const kind = props.inventory?.getApplyButton();
-  const specific = kind ? `apply_button.${kind}` : null;
-  return (specific && resolveLocale(specific)) || resolveLocale('apply_button') || 'Apply';
-});
+// The apply button's CSS class ('craft', a recipe group's 'brew'…), or '' when the inventory has none.
+const applyKind = computed(() => props.inventory?.getApplyButton() || '');
+const applyLabel = computed(() => props.inventory?.getApplyButtonName() || '');
+
+const showLootAll = computed(() => props.mode === 'loot' && !props.isParty);
 
 // Tab labels resolve through the game's locale first, so a game renaming
 // "inventory.filter.all" renames it here and on the character sheet alike.
@@ -240,9 +238,14 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
         </div>
       </div>
 
-      <button v-if="mode === 'loot' && !isParty" class="loot-all-button" @click="emit('lootAll')">
-        {{ lootAllLabel }}
-      </button>
+      <!-- The station's own action rides the header beside Loot All: a footer row here is height
+           the opposite panel lacks, and its grid paid for it as dead space under the last row. -->
+      <div v-if="applyKind || showLootAll" class="inventory-actions">
+        <button v-if="applyKind" class="apply-button" :class="applyKind" @click="emit('apply')">{{ applyLabel }}</button>
+        <button v-if="showLootAll" class="loot-all-button" @click="emit('lootAll')">
+          {{ lootAllLabel }}
+        </button>
+      </div>
     </div>
 
     <!-- Category tabs. Both panels write the one shared `selectedCategory`, so picking a
@@ -293,11 +296,6 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
         :is-party="isParty" :mode="mode" @click="handleItemClick(item, $event)" />
     </div>
 
-    <!-- Action Buttons -->
-    <div v-if="inventory?.getApplyButton()" class="action-buttons">
-      <button class="apply-button" :class="inventory.getApplyButton()" @click="emit('apply')">{{ applyLabel }}</button>
-    </div>
-
   </div>
 </template>
 
@@ -327,7 +325,7 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
   flex-wrap: wrap;
 }
 
-/* Title and the slot/weight readout share the header row; the Loot All button keeps
+/* Title and the slot/weight readout share the header row; the action buttons keep
    the far edge. min-width:0 lets a long inventory name ellipsize instead of pushing
    the chips out of the panel. Centered, not baseline: a baseline row hangs the chip below
    the title, so a panel with chips stood taller than one without and the grids misaligned. */
@@ -352,6 +350,13 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
 
 .inventory-header-actions:empty {
   display: none;
+}
+
+.inventory-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .inventory-grid.inspect-active {
@@ -443,7 +448,7 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
 }
 
 .exchange-empty {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -453,8 +458,6 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
   height: 40vh;
   height: 40dvh;
   min-height: 72px;
-  max-height: 40vh;
-  max-height: 40dvh;
   color: rgba(255, 255, 255, 0.4);
   font-size: 13px;
 }
@@ -518,7 +521,7 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
 }
 
 .inventory-grid {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   overflow-y: auto;
   overflow-x: visible;
   display: grid;
@@ -526,12 +529,14 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
   gap: 8px;
   padding: 4px;
   align-content: start;
-  /* Fixed, not content-sized: the grid is this tall whether it holds one item or overflows — the
-     panel, and with it the whole exchange overlay, must not resize as items move between the two
-     sides or a filter tab hides most of them. It never grows past it, but it may SHRINK (down to
-     one row) when the overlay hits its max-height: on a short screen a crafting panel's recipe
-     list plus a full-height grid pushed the craft button below the screen edge. What it shrinks
-     to depends only on the panel's other chrome, which stays put while items move.
+  /* Fixed basis, not content-sized: the grid is this tall whether it holds one item or overflows —
+     the panel, and with it the whole exchange overlay, must not resize as items move between the
+     two sides or a filter tab hides most of them. It GROWS only into height the opposite panel's
+     chrome forced on this one (both panels stretch to the taller; a crafting station's recipe list
+     left the party grid sitting over an empty band), and it may SHRINK (down to one row) when the
+     overlay hits its max-height: on a short screen a recipe list plus a full-height grid pushed the
+     station off the screen edge. Both depend only on the panels' chrome, which stays put while
+     items move.
      The repeated dvh line is the usual fallback for browsers without dynamic viewport units.
      border-box so the value is the OUTER height: this box carries 4px of padding and the
      .exchange-empty that replaces it does not, and under content-box that 8px made the panel jump
@@ -540,8 +545,6 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
   height: 40vh;
   height: 40dvh;
   min-height: 72px;
-  max-height: 40vh;
-  max-height: 40dvh;
 }
 
 .inventory-grid.fixed-grid {
@@ -574,13 +577,6 @@ watch(() => props.inventory?.items, (newItems, oldItems) => {
     inset 0 2px 6px rgba(0, 0, 0, 0.7),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   cursor: default;
-}
-
-.action-buttons {
-  display: flex;
-  gap: 8px;
-  margin-top: 12px;
-  justify-content: flex-end;
 }
 
 .apply-button {

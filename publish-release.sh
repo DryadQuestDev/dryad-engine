@@ -16,7 +16,9 @@
 # Products:
 #   <game>   every "standalone_release" game in web-game-list.json, versioned by
 #            its _core manifest: free + premium desktop zips, premium mod zips,
-#            and the APKs android-build-list.json builds for it
+#            the APKs android-build-list.json builds for it, and the free HTML5
+#            zip – unlisted: not on /download, only /dl/<game>/web serves it
+#            (for game portals that host the files themselves)
 #   engine   the bare engine zips, versioned by package.json
 #   legacy   any folder of old builds, with --legacy (see usage)
 #
@@ -288,7 +290,7 @@ if [ "$UPLOAD" = true ] && [ "$PUBLISH" = true ] && [ -z "$PUBLISH_TOKEN" ]; the
 fi
 
 # ── Collect the plan ─────────────────────────────────────────────────────────
-# One TSV row per file: product, version, title, kind, nsfw, id, platform, premium, variant, path
+# One TSV row per file: product, version, title, kind, nsfw, id, platform, premium, variant, path, unlisted
 PLAN=$(mktemp)
 trap 'rm -f "$PLAN" "$PLAN".*' EXIT
 MISSING=()
@@ -296,10 +298,10 @@ MISSING=()
 # NSFW is per product, so it rides along in a variable the caller sets.
 NSFW=false
 add_file() {
-    local product=$1 version=$2 title=$3 kind=$4 id=$5 platform=$6 premium=$7 variant=$8 path=$9
+    local product=$1 version=$2 title=$3 kind=$4 id=$5 platform=$6 premium=$7 variant=$8 path=$9 unlisted=${10:-false}
     if [ -f "$path" ]; then
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-            "$product" "$version" "$title" "$kind" "$NSFW" "$id" "$platform" "$premium" "$variant" "$path" >> "$PLAN"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$product" "$version" "$title" "$kind" "$NSFW" "$id" "$platform" "$premium" "$variant" "$path" "$unlisted" >> "$PLAN"
     else
         MISSING+=("$path")
     fi
@@ -363,6 +365,7 @@ if [ "$WITH_GAMES" = true ]; then
         NSFW=$(jq -r 'if .nsfw == true then "true" else "false" end' "$manifest")
         add_file "$G" "$V" "$T" game windows windows false full "$RELEASE_DIR/public/$G-windows-v$V.zip"
         add_file "$G" "$V" "$T" game linux-mac linux-mac false full "$RELEASE_DIR/public/$G-linux+mac-v$V.zip"
+        add_file "$G" "$V" "$T" game web web false full "$RELEASE_DIR/public/$G-web-v$V.zip" true
         MODS=$(jq -r --arg g "$G" '.[] | select(.id == $g) | .premium_mods[]?' web-game-list.json)
         if [ -n "$MODS" ]; then
             add_file "$G" "$V" "$T" game premium-windows windows true full "$RELEASE_DIR/premium/$G-windows-premium-v$V.zip"
@@ -430,16 +433,17 @@ while IFS=$'\t' read -r PRODUCT VERSION; do
     FILES_JSON="$PLAN.$PRODUCT.files"
     : > "$FILES_JSON"
     TOTAL=0
-    while IFS=$'\t' read -r _ _ _ _ _ ID PLATFORM PREMIUM VARIANT FILE; do
+    while IFS=$'\t' read -r _ _ _ _ _ ID PLATFORM PREMIUM VARIANT FILE UNLISTED; do
         NAME_OUT=$(basename "$FILE" | tr '+' '-')
         SIZE=$(stat -c %s "$FILE")
         SHA=$(sha256sum "$FILE" | cut -d' ' -f1)
         TOTAL=$((TOTAL + SIZE))
-        printf "  %-20s %10s  %s…  %s\n" "$ID" "$(human "$SIZE")" "${SHA:0:12}" "$(basename "$FILE")"
+        printf "  %-20s %10s  %s…  %s%s\n" "$ID" "$(human "$SIZE")" "${SHA:0:12}" "$(basename "$FILE")" \
+            "$( [ "$UNLISTED" = true ] && echo "  (unlisted)" )"
         jq -n --arg id "$ID" --arg key "$PREFIX/$NAME_OUT" --arg name "$NAME_OUT" --arg platform "$PLATFORM" \
               --argjson premium "$PREMIUM" --arg variant "$VARIANT" --argjson size "$SIZE" --arg sha256 "$SHA" \
-              --arg path "$FILE" \
-              '{id: $id, key: $key, name: $name, platform: $platform, premium: $premium, variant: $variant, size: $size, sha256: $sha256, _path: $path}' \
+              --argjson unlisted "$UNLISTED" --arg path "$FILE" \
+              '{id: $id, key: $key, name: $name, platform: $platform, premium: $premium, variant: $variant, size: $size, sha256: $sha256, unlisted: $unlisted, _path: $path}' \
               >> "$FILES_JSON"
     done < "$ROWS"
     echo "  total $(human "$TOTAL")"

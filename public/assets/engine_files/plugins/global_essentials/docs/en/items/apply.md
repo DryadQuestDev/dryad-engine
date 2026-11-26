@@ -22,22 +22,34 @@ The Apply button appears when an inventory has either:
 
 ## The Apply Button
 
-The `interactive` field on an inventory template names the interaction (`craft`, `combine`, `enchant`, …). You rarely set it by hand:
+A crafting station needs nothing but its recipes: any inventory that brings in a recipe (through `recipes` or `group_recipes`) gets a **Craft** button. The button's label and CSS class are picked in this order:
 
-- An inventory with **recipes** auto-defaults `interactive` to `craft` — a crafting station needs nothing more than its `recipes` list.
-- Set `interactive` explicitly only for a **non-crafting** custom interaction (a puzzle, an item slot, etc.).
+| Source | Label | CSS class |
+|--------|-------|-----------|
+| The inventory's `interactive` | locale `apply_button.<interactive>` | `<interactive>` |
+| The first recipe group in `group_recipes` with a button | the group's `button_name` | the group's `button_class` |
+| Any other recipe-bearing inventory | locale `apply_button.craft` ("Craft") | `craft` |
 
-**Button label — from the locale.** The label is resolved from the locale key `apply_button.<interactive>`, falling back to the generic `apply_button`. The game's own locale is checked first, then the engine's, so you can define or override any label without touching the engine:
+**Per kind of station — recipe groups.** Give the group a `button_name` and `button_class` and every station listing that group shows it, so all your cooking fires read **Cook** without touching a single inventory:
+
+| Recipe group | `button_name` | `button_class` |
+|--------------|---------------|----------------|
+| `cooking` | Cook | `cook` |
+| `alchemy` | Brew | `brew` |
+
+Either field may be left empty: no name falls back to the locale label for the class, no class falls back to `craft`.
+
+The group's `icon` marks every `{loot}` choice that opens one of its stations, as the chest marks a plain loot (a hammer when no group has one). Only the image's shape counts: it is painted in the choice's text colour.
+
+**Per inventory — `interactive`.** Set it to override the group on one station, or to give a **non-crafting** inventory a button (a puzzle, an item slot). Its label comes from the locale key `apply_button.<interactive>`, game locale first, then the engine's generic `apply_button` ("Apply"):
 
 | Interaction | Locale key | Default (engine) |
 |-------------|-----------|------------------|
-| (loot / none) | `apply_button` | "Apply" |
+| (none) | `apply_button` | "Apply" |
 | `craft` | `apply_button.craft` | "Craft" |
-| your `enchant` | `apply_button.enchant` | — add it to your game's `locale.json` |
+| your `enchant` | `apply_button.enchant` | add it to your game's `locale.json` |
 
-To label a custom interaction, add its key to your game's locale (e.g. `"apply_button.enchant": "Enchant"`). No CSS or engine change needed.
-
-**Styling** still uses the `interactive` value as a CSS class on the button (background, hover, etc.) — just not for the text:
+**Styling** uses the class on the button:
 
 ```css
 .apply-button.enchant { background-color: #9b59b6; }
@@ -195,7 +207,7 @@ In the inventory template:
 | `name` | "Blacksmith's Forge" |
 | `recipes` | iron_sword_recipe, steel_sword_recipe, repair_armor |
 
-The Apply button defaults to "craft" when recipes are assigned.
+The station gets a **Craft** button, or its recipe group's button when one is defined.
 
 ---
 
@@ -212,7 +224,8 @@ The Apply button defaults to "craft" when recipes are assigned.
 
 | Method | Description |
 |--------|-------------|
-| `inventory.getApplyButton()` | Get the apply button's interaction type / CSS class (`craft` for recipe inventories, else the `interactive` value, else empty). The label is resolved from `apply_button.<type>` in the locale. |
+| `inventory.getApplyButton()` | The apply button's type / CSS class (`interactive`, else the recipe group's `button_class`, else `craft` for recipe inventories, else empty) |
+| `inventory.getApplyButtonName()` | The apply button's label (the recipe group's `button_name`, else locale `apply_button.<type>`) |
 | `inventory.addRecipe(id)` | Add recipe to inventory |
 | `inventory.getRecipes()` | Get all recipe IDs |
 | `inventory.craft()` | Execute crafting |
@@ -225,11 +238,13 @@ The Apply button defaults to "craft" when recipes are assigned.
 
 | I want to... | Do this |
 |--------------|---------|
-| Create a crafting station | Set `recipes` on inventory template (`interactive` auto-becomes `craft`) |
+| Create a crafting station | Set `recipes` or `group_recipes` on the inventory template |
 | Learn a recipe | `{learn_recipe: "recipe_id"}` action, or set `learn_recipe` on a scroll item |
 | Custom apply behavior | Listen to `inventory_apply` event |
-| Change / add a button label | Define `apply_button.<interactive>` in your game's `locale.json` |
-| Style the button | `.apply-button.<interactive> { … }` in CSS |
+| Label every station of one kind (Cook, Brew) | Set `button_name` / `button_class` on the recipe group |
+| Mark the choices that open them (a pot, a flask) | Set `icon` on the recipe group |
+| Label one inventory's button | Set its `interactive` and define `apply_button.<interactive>` in your game's `locale.json` |
+| Style the button | `.apply-button.<class> { … }` in CSS |
 | Check if recipe learned | `game.getLearnedRecipes().has(id)` |
 
 ---

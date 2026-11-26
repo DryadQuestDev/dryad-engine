@@ -7,10 +7,11 @@ import { useStorage } from '@vueuse/core';
 import Button from 'primevue/button';
 import { editorTheme, scopePrimeVueTokens } from '../../editor/editorTheme';
 import {
-  hardSceneReset, stepBack, canStepBack, backToEditor, playPosition, debugPanelCollapsed, takeSnapshot, loadSnapshot,
-  namingSnapshotId, HARD_RESET_KEY, STEP_BACK_KEY, TOGGLE_PANEL_KEY, SNAPSHOT_KEY,
+  hardSceneReset, stepBack, canStepBack, replayScene, canReplayScene, backToEditor, playPosition, debugPanelCollapsed,
+  takeSnapshot, loadSnapshot, namingSnapshotId, HARD_RESET_KEY, STEP_BACK_KEY, REPLAY_SCENE_KEY, TOGGLE_PANEL_KEY, SNAPSHOT_KEY,
 } from '../utils/devPlaytest';
 import { devProblems } from '../utils/devProblems';
+import { forgetRead, SKIP_READ_KEY } from '../utils/devRead';
 import { listSnapshots, renameSnapshot, deleteSnapshot, snapshotAge, snapshotPlace, type DevSnapshot } from '../../services/devSnapshots';
 
 const COMPONENT_ID = 'debug-panel';
@@ -87,13 +88,25 @@ const isWebMode = import.meta.env.VITE_WEB_MODE === 'true';
 
 const inScene = computed(() => !!game.dungeonSystem.currentSceneId.value);
 
-const hardResetLabel = computed(() => `${inScene.value ? '🔄 Replay paragraph' : '🔄 Reload Game'} (${HARD_RESET_KEY})`);
+const hardResetLabel = computed(() => (inScene.value ? '🔄 Paragraph' : '🔄 Reload'));
 
 const hardResetTooltip = computed(() => inScene.value
   ? 'Replay the paragraph on screen with your latest saved changes. Its actions run once, on the state it had before.'
   : 'Reload the game and carry on where you are, with your latest content, script and CSS changes.');
 
-const stepBackLabel = `⏪ Back one paragraph (${STEP_BACK_KEY})`;
+const replaySceneLabel = '⏮ Scene';
+const replaySceneTooltip = computed(() => inScene.value
+  ? 'Replay this scene from where it began, on the state it had then, with your latest saved changes.'
+  : 'Replay the last scene from where it began, on the state it had then, with your latest saved changes.');
+
+const stepBackLabel = '⏪ Back';
+
+const skipRead = useStorage(SKIP_READ_KEY, false);
+
+function forgetReadParagraphs() {
+  const count = forgetRead();
+  game.showNotification(count ? `Forgot ${count} read paragraph${count === 1 ? '' : 's'}` : 'Nothing read yet');
+}
 const stepBackTooltip = 'Go back one paragraph and replay it on the state it had then, for example to pick the other answer of a menu.';
 
 // Snapshots: named moments kept per game, across reloads.
@@ -198,6 +211,9 @@ onUnmounted(() => {
           :title="expanded ? 'Back to the side' : 'Expand to full width'">
           <i :class="expanded ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i>
         </button>
+        <button class="panel-icon-button panel-docs-button" @click="global.setViewer('docs')" title="Open the documentation">
+          <i class="pi pi-book"></i> Documentation
+        </button>
       </div>
 
       <div class="back-to-editor-container">
@@ -209,17 +225,35 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Documentation Button -->
-      <div class="docs-button-container">
-        <Button label="📚 Documentation" @click="global.setViewer('docs')" class="docs-button" />
-      </div>
-
       <!-- Hard reset: re-enters the current scene, or plain reloads when outside one -->
       <div class="hard-reset-container">
-        <Button :label="hardResetLabel" @click="hardSceneReset" class="hard-reset-button" severity="secondary"
-          v-tooltip.left="hardResetTooltip" />
-        <Button :label="stepBackLabel" @click="stepBack" :disabled="!canStepBack" class="hard-reset-button step-back-button"
-          severity="secondary" v-tooltip.left="stepBackTooltip" />
+        <div class="replay-row">
+          <Button @click="hardSceneReset" class="hard-reset-button" severity="secondary" v-tooltip.left="hardResetTooltip">
+            <span class="replay-label">{{ hardResetLabel }}</span>
+            <span class="replay-key">{{ HARD_RESET_KEY }}</span>
+          </Button>
+          <Button @click="replayScene" :disabled="!canReplayScene" class="hard-reset-button" severity="secondary"
+            v-tooltip.left="replaySceneTooltip">
+            <span class="replay-label">{{ replaySceneLabel }}</span>
+            <span class="replay-key">{{ REPLAY_SCENE_KEY }}</span>
+          </Button>
+          <Button @click="stepBack" :disabled="!canStepBack" class="hard-reset-button" severity="secondary"
+            v-tooltip.left="stepBackTooltip">
+            <span class="replay-label">{{ stepBackLabel }}</span>
+            <span class="replay-key">{{ STEP_BACK_KEY }}</span>
+          </Button>
+        </div>
+
+        <div class="skip-read">
+          <label v-tooltip.left="'Fly past the paragraphs you read before and have not changed since'">
+            <input v-model="skipRead" type="checkbox" /> Skip read
+          </label>
+          <button type="button" class="skip-read-forget" @click="forgetReadParagraphs"
+            v-tooltip.left="'Forget the paragraphs read in this game'">
+            <i class="pi pi-eraser" />
+            <span>Forget</span>
+          </button>
+        </div>
 
         <div class="snapshots">
           <div class="snapshots-head">
@@ -427,6 +461,13 @@ onUnmounted(() => {
   color: var(--dp-text);
 }
 
+.panel-docs-button {
+  width: auto;
+  gap: 0.3rem;
+  padding: 0 0.5rem;
+  font-size: 12px;
+}
+
 .panel-icon-button:hover {
   background: var(--dp-control-hover);
   border-color: var(--dp-border-hover);
@@ -511,15 +552,72 @@ onUnmounted(() => {
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
-.hard-reset-button {
-  width: 100%;
-  font-size: 1rem;
-  font-weight: 600;
-  padding: 0.75rem;
+.replay-row {
+  display: flex;
+  gap: 0.35rem;
 }
 
-.step-back-button {
+.hard-reset-button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.35rem 0.25rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.replay-label,
+.replay-key {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replay-key {
+  font-size: 0.66rem;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.skip-read {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   margin-top: 0.5rem;
+}
+
+.skip-read label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--dp-text-strong);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.skip-read-forget {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.55rem;
+  background: var(--dp-content-bg);
+  border: 1px solid var(--dp-border);
+  border-radius: 6px;
+  color: var(--dp-text-strong);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.skip-read-forget:hover {
+  border-color: var(--dp-border-hover);
 }
 
 .snapshots {
@@ -734,41 +832,5 @@ onUnmounted(() => {
   font-size: 0.72rem;
   opacity: 0.75;
   line-height: 1.35;
-}
-
-.docs-button-container {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border: none;
-  border-radius: 6px;
-  padding: 0.75rem;
-  margin-bottom: 1rem;
-  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
-  transition: all 0.3s ease;
-}
-
-.docs-button-container:hover {
-  box-shadow: 0 6px 16px rgba(102, 126, 234, 0.4);
-  transform: translateY(-1px);
-}
-
-.docs-button {
-  width: 100%;
-  font-size: 1rem;
-  font-weight: 600;
-  padding: 0.75rem;
-  background-color: white !important;
-  color: #667eea !important;
-  border: 2px solid white !important;
-  transition: all 0.2s ease;
-}
-
-.docs-button:hover {
-  background-color: rgba(255, 255, 255, 0.95) !important;
-  transform: scale(1.02);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15) !important;
-}
-
-.docs-button:active {
-  transform: scale(0.98);
 }
 </style>

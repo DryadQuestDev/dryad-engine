@@ -7,6 +7,7 @@ import { getImageDimensions } from "../utility/functions";
 import { mergeById, mergeObjectArraySequentially } from "../functions/mergeById";
 import { ref, Ref, reactive } from "vue";
 import { useStorage } from "@vueuse/core";
+import { formatTravelTarget, leadsElsewhere, listedRoomIds, travelTargets, type TravelTarget } from "../shared/utils/travelRooms";
 
 
 // Represents a connection line between two rooms
@@ -44,6 +45,26 @@ export type StateIconMap = {
     [key: string]: string;
 }
 
+/** A room listed under a spot of the travel map: one of the places the spot leads to. */
+export type TravelPlate = {
+    entry: string;
+    target: TravelTarget;
+    name: string;
+    image: string;
+    // the room itself when it belongs to this dungeon and the open mod, so the tools can act on it
+    room: DungeonRoomObject | null;
+    mod: string;
+    missing: boolean;
+};
+
+/** A room drawn on the travel map picture, with the rooms it leads to. */
+export type TravelSpot = {
+    room: DungeonRoomObject;
+    mod: string;
+    name: string;
+    plates: TravelPlate[];
+};
+
 export const ROOM_SIZE = 40;
 // The room graph of a screen dungeon is drawn on a blank canvas: it only feeds the in-game room map.
 const SCREEN_GRAPH_SIZE = 1000;
@@ -60,7 +81,7 @@ export class EditorMap {
     mapStates: EditorMapState[] = [
         {
             tab: 'rooms',
-            states: ['drag', 'add', 'connect', 'fog_polygon', 'delete']
+            states: ['drag', 'add', 'edit', 'connect', 'fog_polygon', 'delete']
         },
         {
             tab: 'encounters',
@@ -71,6 +92,7 @@ export class EditorMap {
     stateIcons: StateIconMap = {
         'rooms.drag': 'pi-arrows-alt',
         'rooms.add': 'pi-plus',
+        'rooms.edit': 'pi-pencil',
         'rooms.connect': 'pi-link',
         'rooms.fog_polygon': 'pi-eye-slash',
         'rooms.delete': 'pi-trash',
@@ -105,8 +127,9 @@ export class EditorMap {
     screen_width: number = 0;
     screen_height: number = 0;
 
-    // Screen dungeons: the Rooms subtab edits the room graph ('graph'), the Encounters subtab one
-    // room's picture at a time ('picture'), the room picked in screenRoomId. Null for other types.
+    // Screen and travel dungeons: the Rooms subtab edits the room graph ('graph'), the Encounters subtab
+    // one room's picture at a time ('picture'), the room picked in screenRoomId. Null for other types.
+    // A travel dungeon's graph is drawn on its map picture: a room's position is its spot.
     screenView: Ref<'graph' | 'picture' | null> = ref(null);
     screenRoomId: Ref<string> = ref('');
     // The picture under the map: the dungeon image, or the picked room's own for a screen dungeon.
@@ -131,8 +154,14 @@ export class EditorMap {
     scrollX: number = 0;
     scrollY: number = 0;
 
-    /** Every room id of the dungeon across the loaded mods; a screen dungeon without rooms has its implicit `main`. */
+    /**
+     * The rooms whose picture encounters are placed on, across the loaded mods. A screen dungeon without
+     * rooms has its implicit `main`. A travel dungeon's empty rooms (they only lead to others) are left out.
+     */
     screenRoomIds(): string[] {
+        if (this.editorObject.config?.dungeon_type === 'travel') {
+            return this.mergedRooms().filter((r) => !leadsElsewhere(r.view)).map((r) => r.view.id);
+        }
         const ids = new Set<string>();
         for (const modRooms of this.editorObject.rooms) {
             for (const room of modRooms.val) if (room?.id) ids.add(room.id);
@@ -149,7 +178,8 @@ export class EditorMap {
             const room = modRooms.val.find((r) => r?.id === this.screenRoomId.value);
             if (room?.image) image = room.image;
         }
-        return image || config.image || '';
+        // a travel dungeon's image is the map of the whole place, never a room's picture
+        return image || (config.dungeon_type === 'travel' ? '' : config.image) || '';
     }
 
     /** Show another room's picture in a screen dungeon's Encounters subtab. */
@@ -159,6 +189,101 @@ export class EditorMap {
     }
 
     /** Whether the map draws this encounter: a screen dungeon's picture shows only its own room's. */
+    /**
+     * The tools of the open subtab that mean something in this dungeon's type. Fog polygons are a map
+     * dungeon's. A travel dungeon has no doors to connect, and edits a room's name, picture and where it
+     * leads in a popup; the other types edit rooms in the list form.
+     */
+    toolsForDungeon(): string[] {
+        const type = this.editorObject.config?.dungeon_type;
+        return this.currentStates.value.filter((state) => {
+            if (state === 'rooms.fog_polygon') return type === 'map';
+            if (state === 'rooms.connect') return type !== 'travel';
+            if (state === 'rooms.edit') return type === 'travel';
+            return true;
+        });
+    }
+
+    /** The Rooms subtab of a travel dungeon: the rooms are spots on its map picture. */
+    isTravelMapView(): boolean {
+        return this.screenView.value === 'graph' && this.editorObject.config?.dungeon_type === 'travel';
+    }
+
+    /** Label size for a spot on the travel map picture: in step with the picture, so it reads when zoomed out to fit. */
+    spotLabelSize(): number {
+        return Math.max(15, Math.round(this.widthBackground / 85));
+    }
+
+    // Rooms of the game's other dungeons, read once per dungeon: what a travel_to entry can point at.
+    otherDungeonRooms: Record<string, DungeonRoomObject[]> = reactive({});
+
+    private dungeonRoomLoads = new Map<string, Promise<DungeonRoomObject[]>>();
+
+    /** The rooms of another dungeon of the game, core first and the open mod's on top. */
+    loadDungeonRooms(dungeonId: string): Promise<DungeonRoomObject[]> {
+        const game = this.editor.selectedGame;
+        if (!dungeonId || !game) return Promise.resolve([]);
+        const running = this.dungeonRoomLoads.get(dungeonId);
+        if (running) return running;
+        const mods = this.editor.selectedMod && this.editor.selectedMod !== '_core' ? ['_core', this.editor.selectedMod] : ['_core'];
+        const load = (async () => {
+            const byId = new Map<string, DungeonRoomObject>();
+            for (const mod of mods) {
+                const rooms = await this.global.readJson(`games_files/${game}/${mod}/dungeons/${dungeonId}/rooms.json`).catch(() => null) as DungeonRoomObject[] | null;
+                for (const room of Array.isArray(rooms) ? rooms : []) if (room?.id) byId.set(room.id, { ...byId.get(room.id), ...room });
+            }
+            this.otherDungeonRooms[dungeonId] = [...byId.values()];
+            return this.otherDungeonRooms[dungeonId];
+        })();
+        this.dungeonRoomLoads.set(dungeonId, load);
+        return load;
+    }
+
+    /** This dungeon's rooms, one per id: a mod's room on top of the core one. */
+    mergedRooms(): { room: DungeonRoomObject; view: DungeonRoomObject; mod: string }[] {
+        const byId = new Map<string, { room: DungeonRoomObject; view: DungeonRoomObject; mod: string }>();
+        for (const modRooms of this.editorObject.rooms) {
+            for (const room of modRooms.val) {
+                if (!room?.id) continue;
+                byId.set(room.id, { room, view: { ...byId.get(room.id)?.view, ...room }, mod: modRooms.mod });
+            }
+        }
+        return [...byId.values()];
+    }
+
+    /** Where a room leads, read from its travel_to. */
+    travelTargets(room: DungeonRoomObject): TravelTarget[] {
+        return travelTargets(room, this.editor.selectedDungeon ?? '');
+    }
+
+    /**
+     * The travel map as the player gets it: every room is a spot, except the rooms a spot leads to, which
+     * are listed under it. A spot that leads nowhere is the room itself.
+     */
+    travelSpots(): TravelSpot[] {
+        const all = this.mergedRooms();
+        const byId = new Map(all.map((r) => [r.view.id, r]));
+        const listed = listedRoomIds(all.map((r) => r.view), this.editor.selectedDungeon ?? '');
+
+        const spots: TravelSpot[] = [];
+        for (const r of all) {
+            if (listed.has(r.view.id)) continue;
+            const plates: TravelPlate[] = this.travelTargets(r.view).map((target) => {
+                const entry = formatTravelTarget(target);
+                if (!target.dungeon) {
+                    const local = byId.get(target.room);
+                    return { entry, target, name: local?.view.name || target.room, image: local?.view.image || '', room: local?.room ?? null, mod: local?.mod ?? '', missing: !local };
+                }
+                const loaded = this.otherDungeonRooms[target.dungeon];
+                if (!loaded) void this.loadDungeonRooms(target.dungeon);
+                const other = loaded?.find((o) => o.id === target.room);
+                return { entry, target, name: other ? `${other.name || other.id} · ${target.dungeon}` : entry, image: other?.image || '', room: null, mod: '', missing: !!loaded && !other };
+            });
+            spots.push({ room: r.room, mod: r.mod, name: r.view.name || r.view.id, plates });
+        }
+        return spots;
+    }
+
     isEncounterOnView(encounter: DungeonEncounterObject): boolean {
         if (this.screenView.value === 'graph') return false;
         if (this.screenView.value === 'picture') return encounter.id?.startsWith(this.screenRoomId.value + '.') ?? false;
@@ -197,6 +322,8 @@ export class EditorMap {
         this.editorObject.rooms = [];
         this.editorObject.encounters = [];
         this.editorObject.doors = [];
+        for (const key in this.otherDungeonRooms) delete this.otherDungeonRooms[key];
+        this.dungeonRoomLoads.clear();
         //this.roomMap.clear(); // Clear lookup map
 
         let mods = [selectedMod];
@@ -285,7 +412,7 @@ export class EditorMap {
         }
 
         this.backgroundImage.value = '';
-        this.screenView.value = config.dungeon_type !== 'screen' ? null
+        this.screenView.value = config.dungeon_type !== 'screen' && config.dungeon_type !== 'travel' ? null
             : this.editor.secondaryTab === 'rooms' ? 'graph' : 'picture';
 
         if (config.dungeon_type === 'text') {
@@ -295,8 +422,19 @@ export class EditorMap {
             this.padding = config.padding ?? 0;
             this.indent = 0;
         } else if (this.screenView.value === 'graph') {
+            // A screen dungeon's graph has no picture. A travel dungeon's rooms are placed on its map.
             this.widthBackground = SCREEN_GRAPH_SIZE;
             this.heightBackground = SCREEN_GRAPH_SIZE;
+            if (config.dungeon_type === 'travel') {
+                if (!config.image) {
+                    this.loadFailed.value = true;
+                    return;
+                }
+                const { width, height } = await getImageDimensions(config.image);
+                this.backgroundImage.value = config.image;
+                this.widthBackground = width;
+                this.heightBackground = height;
+            }
             this.padding = 0;
             this.indent = 0;
         } else {
@@ -317,7 +455,7 @@ export class EditorMap {
             if (config.dungeon_type === 'map') {
                 this.padding = config.padding ?? 0;
                 this.indent = 0;
-            } else if (config.dungeon_type === 'screen') {
+            } else if (config.dungeon_type === 'screen' || config.dungeon_type === 'travel') {
                 this.padding = 5;
                 this.indent = config.indent ?? 0;
                 let screenHeight = this.widthBackground * 9 / 16;

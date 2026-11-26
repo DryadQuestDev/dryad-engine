@@ -32,7 +32,7 @@ async function save() {
   await editor.saveActiveObject();
 }
 
-// Ctrl+click on an id in the view: save first, then open the entity's tab.
+// A click on an id in the view: save first, then open the entity's tab.
 async function onSaveJump(payload: { mainTab: string; subTab: string; entityId: string }) {
   if (editor.hasUnsavedChanges.value && !await editor.saveActiveObject()) return;
   await jumpToEntity(payload.mainTab, payload.subTab, payload.entityId);

@@ -11,9 +11,7 @@ import { isCommentLine, stripCodeBlocks } from './comments';
  * no structural slot under a `#scene` or `^room` header.
  *
  * The engine must never see it: `stripMeta` runs in the save path that builds
- * `content_parsed.json` (editor.ts). That strip is load-bearing — `^` is absent
- * from `parseText`'s brace-strip list (functions.ts), so an un-stripped room
- * param becomes part of `room_id` and renames every id beneath it.
+ * `content_parsed.json` (editor.ts), before `parseText` reads the headers' params.
  *
  * Double underscore is deliberate: single `_` is the author's own flag-naming
  * convention (`_bellySize`, `_ropeUsed`, …), while `__` is already the engine's

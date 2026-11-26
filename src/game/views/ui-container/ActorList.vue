@@ -3,6 +3,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { Game } from '../../game';
 import { Character } from '../../core/character/character';
 import CharacterFace from '../CharacterFace.vue';
+import MarkIcon from '../MarkIcon.vue';
 import CharacterViewerPopup from '../progression/CharacterViewerPopup.vue';
 import gsap from 'gsap';
 
@@ -23,9 +24,12 @@ const actors = computed<Character[]>(() =>
 // there to bring them back. The panel only exists while something is staged, so neither leaves a
 // dead control sitting in the corner of a map screen.
 const suppressed = computed(() => game.coreSystem.getState('hide_events')
-  || game.coreSystem.getState('hide_actor_list'));
+  || game.coreSystem.getState('hide_actor_list')
+  // a travel map covers the stage these faces belong to
+  || !!game.dungeonSystem.travelMap.value);
 const hasActors = computed(() => actors.value.length > 0 && !suppressed.value);
-const visible = computed(() => hasActors.value && game.coreSystem.getState('actor_list_expanded'));
+// A pending pick (pickActor) opens a folded rail: somebody listed with no body can be picked nowhere else.
+const visible = computed(() => hasActors.value && (game.coreSystem.getState('actor_list_expanded') || !!game.dungeonSystem.actorPick.value));
 // The rows TransitionGroup actually renders. Collapsing empties the list rather than unmounting its
 // container: a `v-if` on the container removes the children instantly, so no leave animation ever
 // gets to run. The container is hidden by `.actor-list:empty` once the last leave finishes.
@@ -58,6 +62,22 @@ function openViewer(index: number) {
 
 function closeViewer() {
   viewerIndex.value = null;
+}
+
+/** A click on a face: it answers a pending pick (pickActor) when she is a candidate, else it opens her sheet. */
+function onRowClick(index: number, character: Character) {
+  if (game.dungeonSystem.isActorPickable(character.id)) {
+    game.dungeonSystem.clickActor(character.id);
+    return;
+  }
+  openViewer(index);
+}
+
+/** The classes of a pick candidate: `actor-pickable`, plus `actor-pick-<tone>` for a game to color it. */
+function pickClass(character: Character): string[] {
+  if (!game.dungeonSystem.isActorPickable(character.id)) return [];
+  const tone = game.dungeonSystem.actorPick.value?.tone;
+  return tone ? ['actor-pickable', 'actor-pick-' + tone] : ['actor-pickable'];
 }
 
 // Mirror of the party rail's entrance, flipped so rows swing in from the right edge.
@@ -100,12 +120,16 @@ function onLeave(el: Element, done: () => void) {
       <!-- `appear` so the faces animate on the panel's first render too, not just on later
            add/remove — a TransitionGroup skips its initial mount without it. -->
       <TransitionGroup appear @before-enter="onBeforeEnter" @enter="onEnter" @leave="onLeave" :css="false">
-        <div class="actor-list-item" v-for="(character, index) of shownActors" :key="character.id"
-          @click="openViewer(index)">
+        <div class="actor-list-item" :class="pickClass(character)" v-for="(character, index) of shownActors" :key="character.id"
+          @click="onRowClick(index, character)">
           <!-- staticFaceForce: a scene already renders every one of these bodies as a live spine doll.
                Repeating them in the rail would double the per-frame render passes for no gain. -->
           <CharacterFace class="actor-list-image" :character="character" :showName="true" nameStyle="badge"
             staticFaceForce overlaySlot="actor-list-item" />
+          <!-- someone standing in the room with something waiting: her marks, while nobody is talking -->
+          <span v-if="!game.dungeonSystem.currentSceneId.value && game.dungeonSystem.getCharacterMarks(character).length" class="actor-list-marks">
+            <MarkIcon v-for="hit in game.dungeonSystem.getCharacterMarks(character)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="26" />
+          </span>
         </div>
       </TransitionGroup>
     </div>
@@ -174,6 +198,14 @@ function onLeave(el: Element, done: () => void) {
   display: none;
 }
 
+.actor-list-marks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  pointer-events: none;
+}
+
 .actor-list-item {
   /* The list scrolls, so without this a crowded rail squeezed the slots instead of overflowing. */
   flex-shrink: 0;
@@ -186,5 +218,26 @@ function onLeave(el: Element, done: () => void) {
 
 .actor-list-image {
   pointer-events: none;
+}
+
+/* A pick candidate (pickActor): the face glows under the pointer, as her body does on stage, and the glow
+   fades in and out. Somebody listed with no body is picked here and nowhere else. The rest state carries the
+   hover's filter list at zero strength, or the filter jumps instead of fading (see EventsContainer.vue). */
+.actor-list-item.actor-pickable :deep(.character-face) {
+  filter: brightness(1) drop-shadow(0 0 0 transparent) drop-shadow(0 0 0 transparent);
+  transition: filter 0.25s ease-out;
+}
+
+.actor-list-item.actor-pickable:hover :deep(.character-face) {
+  filter: brightness(1.12) drop-shadow(0 0 3px var(--actor-pick-color, rgba(241, 210, 122, 0.9))) drop-shadow(0 0 12px var(--actor-pick-color, rgba(241, 210, 122, 0.9)));
+}
+
+:global(body.reduced-effects) .actor-list-item.actor-pickable :deep(.character-face) {
+  filter: none;
+  transition: none;
+}
+
+:global(body.reduced-effects) .actor-list-item.actor-pickable:hover :deep(.character-face) {
+  filter: drop-shadow(0 0 6px var(--actor-pick-color, rgba(241, 210, 122, 0.9)));
 }
 </style>

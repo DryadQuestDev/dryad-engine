@@ -3,6 +3,7 @@ import { computed, ref, unref } from 'vue';
 import { Game } from '../game';
 import { DungeonEncounter } from '../core/dungeon/dungeonEncounter';
 import TextMap from './TextMap.vue';
+import MarkIcon from './MarkIcon.vue';
 
 const game = Game.getInstance();
 
@@ -95,8 +96,9 @@ function navigateToNeighbor(neighborRoom: any) {
           v-script="{ html: getEncounterContent(encounter), resolver: false }"></div>
         <div v-if="getEncounterVisibleChoices(encounter).length > 0" class="text-dungeon-encounter-choices">
           <div v-for="choice in getEncounterVisibleChoices(encounter)" :key="choice.id" class="text-dungeon-choice"
-            :class="[unref(choice.className), { unavailable: !choice.isAvailable, clue: choice.isClue() }]"
+            :class="[unref(choice.className), { unavailable: !choice.isAvailable }]"
             @click.stop="handleEncounterChoice(choice)">
+            <MarkIcon v-for="hit in game.dungeonSystem.getChoiceMarks(choice)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="18" class="choice-mark" />
             <span v-script="{ html: (choice.nameComputed as unknown as string) || choice.name, resolver: false }"></span>
           </div>
         </div>
@@ -166,16 +168,20 @@ function navigateToNeighbor(neighborRoom: any) {
   content: "➺";
 }
 
-/* An untaken {clue: true} hint. Same orange as the map encounter glow. Declared BEFORE
-   .unavailable so that a greyed-out choice wins on equal specificity. */
-.text-dungeon-choice.clue {
-  color: #ff6600;
-  text-shadow: 0 0 6px rgba(255, 102, 0, 0.5);
+.choice-mark {
+  margin-right: 0.35em;
 }
 
-.text-dungeon-choice.unavailable {
+/* A locked choice still takes the click so it can say why it is locked (Choice.notifyLocked),
+   but it neither lights up nor shows the arrow on hover. */
+.text-dungeon-choice.unavailable,
+.text-dungeon-choice.unavailable:hover {
   color: red;
-  pointer-events: none;
+  cursor: not-allowed;
+}
+
+.text-dungeon-choice.unavailable:hover::before {
+  content: none;
 }
 
 /* Direction arrows floated left inside the description encounter so prose wraps around them */

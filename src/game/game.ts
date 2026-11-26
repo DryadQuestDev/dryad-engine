@@ -3,13 +3,15 @@ import { Global } from '../global/global';
 import copy from 'fast-copy';
 import { computed, ComputedRef } from 'vue';
 
-import { DungeonSystem, DungeonLine, SceneAsset, SceneContext, ScenePlayOptions, SceneGradeState, SceneAmbientState, ShadowDungeonDefinition } from './systems/dungeonSystem';
+import type { MarkHit, QuestStep } from './systems/contentGraph';
+import { DungeonSystem, DungeonLine, SceneAsset, SceneContext, ScenePlayOptions, SceneGradeState, SceneAmbientState, ShadowDungeonDefinition, type RoomInfo, type TravelSpot, type CharacterLocation } from './systems/dungeonSystem';
 import { DungeonData } from './core/dungeon/dungeonData';
 import { ActionObject, AspectRenderer, LogicSystem, PoolSettings, PoolDrawResult, CollectionSettings } from './systems/logicSystem';
 import { NarrativeSystem } from './systems/narrativeSystem';
 import { CharacterSystem, StatComputerFunction, type StatGroupResolverFunction } from './systems/characterSystem';
 import { ItemSystem, PARTY_INVENTORY_ID } from './systems/itemSystem';
 import { CoreSystem, type EmitterMap, type CustomComponent, type SaveOptions, type SaveMigrationOptions } from './systems/coreSystem';
+import type { DebugSettingsType } from './data/debugSettings';
 import { AccoladeSystem } from './systems/accoladeSystem';
 import { ScenePointSystem, type ScenePointInfo } from './systems/scenePointSystem';
 import { gameLogger } from './utils/logger';
@@ -20,6 +22,7 @@ import { Item } from './core/character/item';
 import { Status } from './core/character/status';
 import { ItemSlot } from './core/character/itemSlot';
 import { Choice } from './core/content/choice';
+import type { DungeonEncounter } from './core/dungeon/dungeonEncounter';
 import { PoolEntryObject } from '../schemas/poolEntrySchema';
 import { ManifestObject } from '../schemas/manifestSchema';
 import { closePopupsByKey } from './views/popups/popupStore';
@@ -371,8 +374,8 @@ export class Game {
     return this.getOpenPopups().includes(id);
   }
 
-  public getDungeonType(): "map" | "screen" | "text" {
-    return this.dungeonSystem.currentDungeon.value?.dungeon_type as "map" | "screen" | "text";
+  public getDungeonType(): "map" | "screen" | "text" | "travel" {
+    return this.dungeonSystem.currentDungeon.value?.dungeon_type as "map" | "screen" | "text" | "travel";
   }
 
   /**
@@ -394,13 +397,33 @@ export class Game {
   }
 
   /**
-   * Exit the current scene. Runs a short graceful close first — the dialogue fades out
-   * and staged actors leave with their slot exit animations — then tears down.
+   * Keep the story on the current paragraph while a window the player must close is open (a
+   * rewards popup, a shop, a mini-game). Call it from the delayed action that opens the window:
+   * the moves clicked with it (`scene`, `enter`, `exit`, `battle`…) wait instead of playing under
+   * it. Pair with resumeFlow() when the window closes. The hold is saved with the game.
+   */
+  public holdFlow() {
+    this.dungeonSystem.holdFlow();
+  }
+
+  /**
+   * The window that called holdFlow() closed: play the moves it held, or the next paragraph when
+   * none were clicked with it. `instant` as in nextScene(). Also call it when the window refuses to
+   * open (no key, no rod), so the story goes on.
+   */
+  public resumeFlow(instant: boolean = false) {
+    this.dungeonSystem.resumeFlow(instant);
+  }
+
+  /**
+   * End the current event: the whole flow of paragraphs and scenes in the dialogue box, not just the
+   * paragraph on screen. Runs a short graceful close first — the dialogue fades out and staged actors
+   * leave with their slot exit animations — then tears down.
    * @param skipEvents - When true, room events don't fire after the exit
    * @param instant - Skip the close animation and tear down immediately
    */
-  public exitScene(skipEvents: boolean = false, instant: boolean = false) {
-    this.dungeonSystem.exitScene(skipEvents, instant);
+  public exitEvent(skipEvents: boolean = false, instant: boolean = false) {
+    this.dungeonSystem.exitEvent(skipEvents, instant);
   }
 
   public getFlag(id: string): number {
@@ -411,8 +434,137 @@ export class Game {
     this.dungeonSystem.processFlagAction(`${id} = ${value}`);
   }
 
-  public enter(val: string): void {
-    this.dungeonSystem.enter(val);
+  /**
+   * Move the player to a room: `room_id` in the current dungeon, or `dungeon_id.room_id`.
+   * Returns false when the move was refused (a lock, a listener, an overweight bag): nothing has changed then.
+   * An empty room of a travel dungeon (one that only leads to others) is never entered: the player
+   * goes on to the room it leads to, or the travel map opens on it when it leads to several.
+   * @example if (!game.enter('town.market')) game.showNotification('The gate is shut.');
+   */
+  public enter(val: string): boolean {
+    return this.dungeonSystem.enter(val);
+  }
+
+  /**
+   * A room's name, picture, lock and where its travel map spot leads, for any dungeon, loaded or not.
+   * `shown` is its `if`, `open` its `active`, `hint` its `active_hint` (all set on the room's line in the content).
+   * @param room `room_id` for the current dungeon, or `dungeon_id.room_id`
+   */
+  public getRoom(room: string): RoomInfo {
+    return this.dungeonSystem.getRoomInfo(room);
+  }
+
+  /** Every room of a dungeon (the current one by default): id, name, picture, visited, lock. */
+  public getRooms(dungeonId?: string): RoomInfo[] {
+    return this.dungeonSystem.getRooms(dungeonId);
+  }
+
+  /**
+   * A travel dungeon's map as the player gets it: each spot, and the rooms listed under a spot that
+   * leads to several. Hidden rooms are left out.
+   */
+  public getTravelSpots(dungeonId?: string): TravelSpot[] {
+    return this.dungeonSystem.getTravelSpots(dungeonId);
+  }
+
+  /**
+   * Open a travel dungeon's map over the game (the current dungeon's by default), optionally zoomed
+   * on one spot. Returns false when that dungeon has no travel map or a scene is running.
+   */
+  public openTravelMap(dungeonId?: string, spotId?: string): boolean {
+    return this.dungeonSystem.openTravelMap(dungeonId, spotId);
+  }
+
+  public closeTravelMap(): void {
+    this.dungeonSystem.closeTravelMap();
+  }
+
+  /** Whether a travel map is on screen. */
+  public isTravelMapOpen(): boolean {
+    return !!this.dungeonSystem.travelMap.value;
+  }
+
+  /**
+   * Travel to a room the way a travel map does: the room's lock is asked, then the cancellable
+   * `travel_before` emitter fires, then the player moves. Returns false when the travel did not happen.
+   * @param room `room_id` for the current dungeon, or `dungeon_id.room_id`
+   */
+  public travel(room: string): boolean {
+    return this.dungeonSystem.travel(room);
+  }
+
+  /**
+   * The characters whose `location` trait is this room. Party members are left out.
+   * @param room `room_id` for the current dungeon, or `dungeon_id.room_id`
+   */
+  public getCharactersAt(room: string): Character[] {
+    return this.dungeonSystem.getCharactersAt(room);
+  }
+
+  /**
+   * Start a conversation with a character: the first talk event waiting for them, or else the scene
+   * their `dialogue` trait names. Returns false when they have nothing to say.
+   */
+  public talkTo(character: Character | string): boolean {
+    const found = typeof character === 'string' ? this.getCharacter(character) : character;
+    return found ? this.dungeonSystem.talkTo(found) : false;
+  }
+
+  /**
+   * The marks a room carries right now: its waiting events, and the marked choices and quest logs its
+   * encounters lead to. `dim` means the room is shut or the choice is locked.
+   * @param room `room_id` for the current dungeon, or `dungeon_id.room_id`
+   */
+  public getRoomMarks(room: string): MarkHit[] {
+    return this.dungeonSystem.getRoomMarks(room);
+  }
+
+  /**
+   * The marks of an encounter right now: the marked choices and the quest logs not in the journal it
+   * leads to. `dim` means the choice that leads there is locked.
+   * @param encounter the encounter or its id (`room_id.encounter_id`)
+   * @param dungeonId defaults to the current dungeon
+   */
+  public getEncounterMarks(encounter: DungeonEncounter | string, dungeonId?: string): MarkHit[] {
+    return this.dungeonSystem.getEncounterMarks(encounter, dungeonId ?? null);
+  }
+
+  /** The marks a character carries right now: a waiting marked talk event, and the marked choices and quest logs their conversation leads to. */
+  public getCharacterMarks(character: Character | string): MarkHit[] {
+    return this.dungeonSystem.getCharacterMarks(character);
+  }
+
+  /** What a choice on screen shows in front of it: its own mark, or, with none, the quest marks of what it leads to. */
+  public getChoiceMarks(choice: Choice): MarkHit[] {
+    return this.dungeonSystem.getChoiceMarks(choice);
+  }
+
+  /**
+   * Where a quest's next step is right now: the room, and what starts the step there (a room event that
+   * fires on entry, an encounter to select, or a character to talk to), found the way the quest marks
+   * are, so it points where the quest mark does. Unlike the marks it ignores an author's own mark, a
+   * `mark: false` log and the switch that hides quest marks. Null when nothing reachable leads there.
+   * @param quest `dungeon_id.quest_id`
+   */
+  public findQuestStep(quest: string): QuestStep | null {
+    return this.dungeonSystem.contentGraph.findQuestStep(quest);
+  }
+
+  /**
+   * Select an encounter of the room the player stands in, as clicking it does: its text and choices
+   * show, and its own actions run. Returns false when the room has no such encounter or it is hidden.
+   * @param encounterId `room_id.encounter_id`
+   */
+  public selectEncounter(encounterId: string): boolean {
+    const encounter = this.dungeonSystem.currentDungeon.value?.encounters.get(encounterId);
+    if (!encounter || !encounter.getVisibilityState()) return false;
+    this.dungeonSystem.selectEncounter(encounter);
+    return true;
+  }
+
+  /** Where a character is, read from its `location` trait (`dungeon_id.room_id@slot`). Null when it has none. */
+  public getCharacterLocation(character: Character | string): CharacterLocation | null {
+    return this.dungeonSystem.getCharacterLocation(character);
   }
 
   /** Id of the room the player is standing in. Null only before the first room loads. */
@@ -431,13 +583,22 @@ export class Game {
   }
 
   /**
+   * Id of the dungeon whose content is playing: the running scene's dungeon, else the one the
+   * player stands in. A flag named without a dungeon (`visits`, not `dungeon2.visits`) belongs
+   * to this dungeon.
+   */
+  public getActiveDungeonId(): string | null {
+    return this.dungeonSystem.activeDungeonId.value || this.dungeonSystem.currentDungeonId.value;
+  }
+
+  /**
    * Advance every collected collectable's regrow countdown by `turns`, across all
    * dungeons. Countdowns that reach 0 are cleared — the node becomes visible and
    * collectable again; entries without regrow are untouched. Called by time-system
    * plugins (turn_system wires it to `turn_advanced`); the engine never ticks itself.
    */
-  public tickCollectables(turns: number): void {
-    this.dungeonSystem.tickCollectables(turns);
+  public tickCollectables(turns: number, include?: (dungeonId: string) => boolean): void {
+    this.dungeonSystem.tickCollectables(turns, include);
   }
 
   /** Clear a collectable's collected latch immediately — it regrows on the spot. */
@@ -512,6 +673,33 @@ export class Game {
   }
 
   /**
+   * Ask the player to click one of these characters: on stage, or in the portrait rail for somebody listed
+   * with no body. A candidate glows while the pointer is over her, and a click on her starts no talk and opens no sheet.
+   * Resolves with the character picked, or with null when the pick is cancelled. Escape cancels it. Nothing
+   * else ends a pick by itself: cancel it when its moment has passed (the story moved on).
+   * @param characterIds - Who may be picked.
+   * @param tone - Adds the css class `actor-pick-<tone>` to every candidate; set `--actor-pick-color` on it
+   * to color the glow.
+   * @example
+   * const ids = game.getActors().map(a => a.id);
+   * const target = await game.pickActor(ids, 'spell');
+   * if (target) target.addStatus(game.createStatus('charmed'));
+   */
+  public pickActor(characterIds: string[], tone: string = ''): Promise<Character | null> {
+    return this.dungeonSystem.pickActor(characterIds, tone);
+  }
+
+  /** End a pending pickActor: its promise resolves with null. Safe to call when none is pending. */
+  public cancelActorPick(): void {
+    this.dungeonSystem.cancelActorPick();
+  }
+
+  /** Whether a pickActor is waiting for the player's click. Reactive. */
+  public isPickingActor(): boolean {
+    return !!this.dungeonSystem.actorPick.value;
+  }
+
+  /**
    * Instantly remove every staged actor — no exit animations, pending removals canceled.
    * @param keepExiting - Leave mid-exit actors alone: they finish their exit animations,
    * and a following scene re-staging the same character revives them in place.
@@ -533,7 +721,7 @@ export class Game {
   /**
    * Restore a context captured with {@link captureSceneContext} WITHOUT replaying the
    * paragraph — no actions re-run, no enter animations. Safe to call synchronously
-   * from an `event_end` listener to hand control straight back to the interrupted scene.
+   * from an `event_idle` listener to hand control straight back to the interrupted scene.
    */
   public restoreSceneContext(ctx: SceneContext): void {
     this.dungeonSystem.restoreSceneContext(ctx);
@@ -545,6 +733,20 @@ export class Game {
 
   public getLineByDungeonId(lineId: string, dungeonId: string | null = null): DungeonLine {
     return this.dungeonSystem.getLineByDungeonId(lineId, dungeonId);
+  }
+
+  /**
+   * Find lines by the start of their id, in every loaded dungeon. Use it for content gathered by a naming
+   * convention: a pool of templates that share a prefix, each with its own `if`.
+   * @param prefix - The start of the line id, with its sigil (e.g. "$bark_guard_")
+   * @returns The matches in file order, each with the dungeon that holds it
+   * @example
+   * for (const { dungeonId, id } of game.findLineIds('$bark_guard_')) {
+   *   const text = game.resolveString('|$' + dungeonId + '.' + id.slice(1) + '|', true).output; // '' when its `if` fails
+   * }
+   */
+  public findLineIds(prefix: string): { dungeonId: string; id: string }[] {
+    return this.dungeonSystem.findLineIds(prefix);
   }
 
   public getDungeonDataById(id: string): DungeonData {
@@ -1032,6 +1234,14 @@ export class Game {
     this.trigger('game_setting_change', key, value, oldValue);
   }
 
+  /**
+   * Get a debug option's value (the Debug tab of the options menu). Always `false` outside dev mode.
+   * Reactive: read it inside a computed to follow the toggle.
+   */
+  public getDebugSetting(key: string): any {
+    return this.coreSystem.getDebugSetting(key as keyof DebugSettingsType);
+  }
+
   // ============================================
   // PUBLIC API: Plugin System
   // ============================================
@@ -1152,9 +1362,17 @@ export class Game {
   }
 
   /** Returns all encyclopedia trees, sorted by `order`. */
+  /** The encyclopedia's tabs in order. A `debug` tree (writer notes) is listed only in dev mode. */
   public getEncyclopediaTrees() {
+    const dev = this.isDevMode();
     return [...this.narrativeSystem.encyclopediaTreesMap.values()]
+      .filter(tree => dev || !tree.debug)
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }
+
+  /** True if the record is a writer note: listed in a `debug` encyclopedia tree, shown only in dev mode. */
+  public isDebugRecord(id: string): boolean {
+    return this.narrativeSystem.isDebugRecord(id);
   }
 
   /** Returns true if the record is referenced by any encyclopedia tree (i.e., has a full entry to "open"). */
@@ -1178,6 +1396,15 @@ export class Game {
     const galleryId = this.characterSystem.templatesMap.get(templateId)?.gallery?.gallery_id;
     if (!galleryId || this.coreSystem.galleriesMap.get(galleryId)?.type !== 'characters') return false;
     return this.coreSystem.isCharacterDiscovered(templateId);
+  }
+
+  /**
+   * Opens the progression UI on the tab registered under this id in the 'progression-tabs' slot
+   * (a built-in tab such as 'quests' or 'encyclopedia', or one a game or plugin added). No-op if no tab has that id.
+   */
+  public openProgressionTab(id: string): void {
+    if (!this.coreSystem.getComponentsBySlot('progression-tabs').some((tab) => tab.id === id)) return;
+    this.coreSystem.setState('progression_state', id);
   }
 
   /** Switches the progression UI to the Gallery's Characters tab with the given character selected. No-op if `isCharacterInGallery()` is false. */

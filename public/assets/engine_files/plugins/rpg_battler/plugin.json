@@ -81,7 +81,8 @@
             "pan",
             "pulse",
             "ghost",
-            "glow"
+            "glow",
+            "tipsy"
           ],
           "defaultValue": "none",
           "tooltip": "Opt-in idle loop for battle slots whose character carries no battle_idle trait. none (default) = still; breathe gives static plates a ~2% chest rise from the feet. Static art only — a Spine doll animates itself and ignores this (its battle_idle trait, an explicit ask, still applies). Same battle-safe list as the trait, and the trait always wins."
@@ -861,9 +862,10 @@
           "pulse",
           "breathe",
           "ghost",
-          "glow"
+          "glow",
+          "tipsy"
         ],
-        "tooltip": "Looping idle animation for this character's battle slot — a bat or a ghost floats in every fight without per-battle authoring. Unset = the character's scene idle (the engine's idle trait) when it is one of these, else still – set idle alone and a bat floats in scenes and fights alike; set battle_idle only to give a fight a different loop. Only the idles that survive a battle are offered: sway, rotate, rock, nod, lean, wave, wiggle and glitch animate the very element the lunge, hit and death tweens own, and shake, shimmy, jitter and blink are the battler's own damage vocabulary — a permanently shaking enemy makes the hit shake unreadable."
+        "tooltip": "Looping idle animation for this character's battle slot — a bat or a ghost floats in every fight without per-battle authoring. Unset = the character's scene idle (the engine's idle trait) when it is one of these, else still – set idle alone and a bat floats in scenes and fights alike; set battle_idle only to give a fight a different loop. Only the idles that survive a battle are offered (tipsy is the battle-safe sway, rocking the art wrapper on the feet): sway, rotate, rock, nod, lean, wave, wiggle and glitch animate the very element the lunge, hit and death tweens own, and shake, shimmy, jitter and blink are the battler's own damage vocabulary — a permanently shaking enemy makes the hit shake unreadable."
       },
       {
         "id": "threat",
@@ -883,7 +885,7 @@
       {
         "id": "battle_support",
         "type": "boolean",
-        "tooltip": "Support combatant: joins every battle outside the party limit (never shown in the pre-battle picker), acts on its own in the turn order from the sidelines with a floating portrait instead of a battlefield slot, and can never be targeted or damaged. Only an explicit battle_ai: false hands it to the player. Invisible to ally-counting effects."
+        "tooltip": "Support combatant: joins every battle outside the party limit (never shown in the pre-battle picker), acts on its own in the turn order from the sidelines with a floating portrait instead of a battlefield slot, and can never be targeted, damaged or healed. Effects aimed at a whole side still give it their statuses, except damage-over-time, regen and shield. Only an explicit battle_ai: false hands it to the player. Invisible to ally-counting effects."
       },
       {
         "id": "battle_ai",
@@ -911,11 +913,24 @@
           "all_allies",
           "enemy",
           "all_enemies",
+          "adjacent_allies",
           "any"
         ],
         "ingame_description": "Target: [v]",
-        "description": "What this ability can target.",
+        "description": "What this ability can target. adjacent_allies is the living bodies standing right beside the caster in its own line.",
         "order": -97.8
+      },
+      {
+        "id": "trigger",
+        "role": "meta",
+        "type": "chooseOne",
+        "options": [
+          "on_death",
+          "on_any_death"
+        ],
+        "ingame_description": "Triggers [v]",
+        "description": "Makes this a triggered ability: it is never cast on a turn (hidden from the battle panel, ignored by the AI) and fires by itself with no cost. on_death fires from the holder as it falls. on_any_death fires from every living holder whenever anyone else falls. A single-target ability picks a random target. Its projectile plays from the spot the fallen body stood.",
+        "order": -98
       },
       {
         "id": "require_status_self",
@@ -1500,6 +1515,14 @@
         "val": "<b>|name|</b> is acting!"
       },
       {
+        "id": "log_trigger_on_death",
+        "val": "<b>|name|</b> falls!"
+      },
+      {
+        "id": "log_trigger_on_any_death",
+        "val": "<b>|name|</b> reacts!"
+      },
+      {
         "id": "log_stunned",
         "val": "recovers from stun"
       },
@@ -1552,8 +1575,20 @@
         "val": "All Enemies"
       },
       {
+        "id": "adjacent_allies",
+        "val": "Adjacent Allies"
+      },
+      {
         "id": "any",
         "val": "Any"
+      },
+      {
+        "id": "on_death",
+        "val": "on death"
+      },
+      {
+        "id": "on_any_death",
+        "val": "whenever anyone falls"
       },
       {
         "id": "ui_win_battle",

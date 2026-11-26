@@ -3,13 +3,14 @@ import { CharacterStatusSchema } from "../schemas/characterStatusSchema";
 import { EntityAttributeSchema } from "../schemas/entityAttributeSchema";
 import { CharacterSkinLayerSchema } from "../schemas/characterSkinLayerSchema";
 import { PropertySchema } from "../schemas/propertySchema";
-import { EntityTraitSchema, DataEntityTraitSchema } from "../schemas/entityTraitSchema";
+import { EntityTraitSchema, DataEntityTraitSchema, CharacterTraitSchema } from "../schemas/entityTraitSchema";
 import { StatusMetaSchema } from "../schemas/statusMetaSchema";
 import { StatMetaSchema } from "../schemas/statMetaSchema";
 import { AssetMetaSchema } from "../schemas/assetMetaSchema";
 import { ScenePointSchema } from '../schemas/scenePointSchema';
+import { MarkSchema } from '../schemas/markSchema';
 import { CharacterTemplateSchema } from "../schemas/characterTemplateSchema";
-import { DungeonConfigObject, DungeonConfigSchema } from "../schemas/dungeonConfigSchema";
+import { DungeonConfigObject, DungeonConfigSchema, type DungeonType } from "../schemas/dungeonConfigSchema";
 import { DungeonEncounterSchema } from "../schemas/dungeonEncounterSchema";
 import { DungeonRoomSchema } from "../schemas/dungeonRoomSchema";
 import { SettingsSchema } from "../schemas/settingsSchema";
@@ -51,6 +52,7 @@ import ItemEditorPopup from "./views/customPopups/itemEditor/ItemEditorPopup.vue
 import { DevEditorLayoutSchema } from "../schemas/devEditorLayoutSchema";
 import { EDITOR_LAYOUTS_FILE } from "./editorLayouts";
 import { StatGroupSchema } from "../schemas/statGroupSchema";
+import { StatusGroupSchema } from "../schemas/statusGroupSchema";
 import { Editor } from "./editor";
 import { SkillSlotSchema } from "../schemas/skillSlotSchema";
 import { SkillTreeSchema } from "../schemas/skillTreeSchema";
@@ -84,7 +86,7 @@ export type EditorTab = {
     disableId?: boolean,
     loadSkinAttributes?: boolean,
     isPlugins?: boolean, // todo: implement, only for plugins tab
-    specificDungeonTypes?: ('map' | 'screen' | 'text')[],
+    specificDungeonTypes?: DungeonType[],
     ignoreDefaultValues?: boolean,
     customPopups?: string[],
     // A registered custom component shown in place of the form, bound to the tab's object (popup
@@ -190,6 +192,14 @@ export const EDITOR_TABS: EditorTab[] = [
         customPopups: ['scene-point-editor'],
       },
       {
+        id: 'marks',
+        schema: MarkSchema,
+        file: 'marks',
+        title: 'mark',
+        isArray: true,
+        requiresMod: true,
+      },
+      {
         id: 'asset_meta',
         schema: AssetMetaSchema,
         file: 'asset_meta',
@@ -276,7 +286,7 @@ export const EDITOR_TABS: EditorTab[] = [
         requiresMod: true,
         requiresDungeon: true,
         showMap: true,
-        specificDungeonTypes: ['map', 'screen', 'text'],
+        specificDungeonTypes: ['map', 'screen', 'text', 'travel'],
       },
       {
         id: 'encounters',
@@ -289,7 +299,7 @@ export const EDITOR_TABS: EditorTab[] = [
         showMap: true,
         // text included so collectables can be authored there too — the runtime
         // loads encounters.json for every dungeon type.
-        specificDungeonTypes: ['map', 'screen', 'text'],
+        specificDungeonTypes: ['map', 'screen', 'text', 'travel'],
       },
     ],
   },
@@ -298,7 +308,7 @@ export const EDITOR_TABS: EditorTab[] = [
     subtabs: [
       {
         id: 'character_traits',
-        schema: EntityTraitSchema,
+        schema: CharacterTraitSchema,
         file: 'character_traits',
         title: 'character_trait',
         isArray: true,
@@ -363,6 +373,14 @@ export const EDITOR_TABS: EditorTab[] = [
         isArray: true,
         requiresMod: true,
         customPopups: ['face-picker', 'stats-panel', 'ability-picker'],
+      },
+      {
+        id: 'status_groups',
+        schema: StatusGroupSchema,
+        file: 'status_groups',
+        title: 'status_group',
+        isArray: true,
+        requiresMod: true,
       },
       {
         id: 'status_meta',

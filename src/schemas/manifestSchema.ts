@@ -9,8 +9,7 @@ export const ManifestSchema = {
   engine_version_min: { type: 'string', tooltip: 'Minimum engine version required to run this game/mod.' },
   load_order: { type: 'number', tooltip: 'Load priority order. Lower numbers load first.', defaultValue: -9999999 }, // -9999999 for _core
   plugins: { type: 'chooseMany', isFromPlugins: true, tooltip: 'Plugins to enable for this game/mod.', defaultValue: ['global_essentials'] },
-  starting_dungeon_id: { type: 'string', tooltip: 'ID of the dungeon where the game starts.' },
-  starting_dungeon_room_id: { type: 'string', tooltip: 'ID of the room within the starting dungeon where the game starts.' },
+  starting_room: { type: 'dungeonRoom', tooltip: 'The room a new game starts in: its dungeon, then the room (dungeon_id.room_id).' },
   starting_state: { type: 'chooseOne', options: ['exploration', 'custom'], tooltip: 'Initial game state when starting.', defaultValue: 'exploration' },
   starting_custom_state: { type: 'string', tooltip: 'Custom state name if starting_state is set to "custom".', show: { starting_state: ['custom'] } },
   description: { type: 'htmlarea', tooltip: 'Rich text description of the game/mod shown to players.' },

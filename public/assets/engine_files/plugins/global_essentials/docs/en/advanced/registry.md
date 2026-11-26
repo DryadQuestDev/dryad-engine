@@ -116,24 +116,48 @@ game.registerAction("my_action", {
 
 On a choice, every `eventDelayed` action runs after the choice's other keys, whatever order they are written in – `{enter: "19", flag: "door_open = 1"}` sets the flag before room 19's events read it.
 
-A `choiceModifier` runs while the choice is built. To relabel it, either prefix `choice.name` (a static marker) or assign `choice.nameComputed = computed(() => ...)` when the label depends on live state (a price, a resource). Build from the raw `choice.name` — the engine passes every label, modifier-built or not, through the label resolver afterwards, so `|placeholders|`, `if{}` logic and text styles come out resolved either way. `choice.isAvailable = computed(() => ...)` greys the choice out.
+Among the delayed actions themselves, the ones that move the story – `scene`, `enter`, `exit`, `travel_map`, `battle` – run last. Mark your own with `movesFlow: true`.
+
+An action that opens a window the player must close (a shop, a reward popup, a mini-game) holds the story on the paragraph with `game.holdFlow()`, and the window's close button lets it go on with `game.resumeFlow()`. A move clicked together with it – `{shop: "smith", scene: "after_shop"}` – then plays once the window closes, not under it. With no move on the click, `resumeFlow()` goes to the next paragraph. The hold is saved, so a window still open in a save picks up where it left off.
+
+```javascript
+game.registerAction("shop", {
+  eventDelayed: true,
+  action: (id) => {
+    game.openPopup("my_shop");
+    game.holdFlow();
+  },
+});
+
+// the shop's close button
+function close() {
+  game.closePopup("my_shop");
+  game.resumeFlow();
+}
+```
+
+If the window can refuse to open (no key, no money), call `game.resumeFlow()` on the refusal too, so the story does not stay parked.
+
+A `choiceModifier` runs while the choice is built. To relabel it, either prefix `choice.name` (a static marker) or assign `choice.nameComputed = computed(() => ...)` when the label depends on live state (a price, a resource). Build from the raw `choice.name` — the engine passes every label, modifier-built or not, through the label resolver afterwards, so `|placeholders|`, `if{}` logic and text styles come out resolved either way.
+
+To lock the choice, call `choice.addRequirement(isMet, hint)`. The choice greys out until `isMet()` returns true, on top of its own `active` condition and any other requirement. When the player picks it while it is locked, `hint()` shows as a notice; an `active_hint` on the choice replaces it. Read live values inside both functions, so the lock and the hint follow the state.
 
 The label is only part of the row. To restyle the whole option – its number, the hover arrow and the label – give it a class with `choice.className`, a string or a computed:
 
 ```javascript
-game.registerAction("require_corruption", {
+game.registerAction("require_strength", {
   choiceModifier: (choice, value) => {
-    const unlocked = computed(() => game.getCharacter("mc").getStat("corruption") >= value);
-    choice.isAvailable = unlocked;
-    choice.className = computed(() => unlocked.value ? "void-choice" : "");
+    const strength = () => game.getCharacter("alice")?.getStat("strength") ?? 0;
+    choice.addRequirement(() => strength() >= value, () => `Needs ${value} strength. Alice has ${strength()}.`);
+    choice.className = computed(() => choice.isAvailable.value ? "strong-choice" : "");
   },
 });
 ```
 
 ```css
-.choice-list .choice.void-choice { color: #c084fc; }
-.choice-list .choice.void-choice:hover { color: #e9d5ff; }
-.choice-list .choice.void-choice .choice-number { text-shadow: 0 0 6px #c084fc; }
+.choice-list .choice.strong-choice { color: #f59e0b; }
+.choice-list .choice.strong-choice:hover { color: #fcd34d; }
+.choice-list .choice.strong-choice .choice-number { text-shadow: 0 0 6px #f59e0b; }
 ```
 
 Write the selectors this specific (row class plus `:hover`) so they win over the engine's own visited and hover colors.
@@ -199,6 +223,17 @@ Keep `help` to what the action does; show how to write it in `examples`, each wr
 | `{ oneOf: ["boolean", { ref: "records" }] }` | `true` or an id |
 | `{ fields: { id: { ref: "character" } } }` | the object form `{ id: "alice" }` |
 | `"scene"`, `"condition"`, `"number"`, `"text"`, `"any"` | a scene id, a condition, … ; `"any"` is not checked |
+
+`"scene"` works anywhere in a description, on its own or inside a shape. Each scene id and `&anchor` it covers is checked, suggested, and shown as a link the author clicks to jump to that scene:
+
+```javascript
+game.registerAction("on_hit", {
+  help: "The scene each element plays when it hits.",
+  value: { list: { pair: ["any", "scene"] } },
+  examples: ['{on_hit: "fire->burnt, ice->&frozen"}'],
+  action: (spec) => { /* ... */ },
+});
+```
 
 The editor reads your scripts without running them, so write the description as a literal or a `const` – a value built at runtime is not seen. An action without a `value` is still known by name; only its value goes unchecked. Without `help`, the comment right above the call is shown instead. Every type is in `types.d.ts` (`ValueSpec`, `RefSpec`).
 

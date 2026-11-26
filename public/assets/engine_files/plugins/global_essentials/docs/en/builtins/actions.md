@@ -38,16 +38,17 @@ All built-in actions for scenes and choices.
 | `inspect` | Switch a scene point layout on: choices with `point` draw on the picture at their points. Back on the layout's menu, a zoomed picture zooms out. `false` switches it off. See ->dungeons.scene_points | `"wren_study"`, `false` | |
 | `zoom` | Zoom the picture toward a point of the layout in force, or back out | `"desk"`, `false` | |
 | `flag` | Set flags (`=` set, `+=` add, `-=` subtract) | `"gold += 10, count = 5"` | |
-| `exit` | Exit current scene | true | ✓ |
-| `enter` | Enter a room in a dungeon | `"room5", "ancient_cave.room10"` | ✓ |
+| `exit` | End the current event | true | ✓ |
+| `enter` | Enter a room in a dungeon. Does nothing in a gallery replay | `"room5", "ancient_cave.room10"` | ✓ |
+| `travel_map` | Open a travel dungeon's map: `true` for the dungeon the player is in, or a dungeon id. `false` closes it. The running scene ends first. See ->dungeons.travel_dungeons | `true`, `"town"`, `false` | ✓ |
 | `reveal_room` | Mark rooms explored without entering them: their fog lifts and their neighbors show. No room events run. `dungeon.room` reaches another dungeon | `"3, 4"`, `"dungeon2.room3"` | |
 | `scene` | Play a scene | `"intro_scene"` | ✓ |
 | `redirect` | Redirect to a scene | `"&alt_scene"` | |
 | `choices` | Load choices from a scene | `"&choice_scene"` | |
 | `choices_over` | Load choices (override mode: hide default scene ~choices) | `"&choice_scene"` | |
-| `ignore_replay` | Beside `choices` / `choices_over`: skip that menu in a gallery replay, so the replay ends with the scene instead of leading back into play (a conversation hub) | `{choices: "&talk_hub", ignore_replay: true}` | |
+| `ignore_replay` | Beside `choices` / `choices_over` / `scene`: skip that menu or jump in a gallery replay, so the replay ends with the scene instead of leading back into play (a conversation hub, the story after a sex scene) | `{choices: "&talk_hub", ignore_replay: true}`, `{scene: "&aftermath", ignore_replay: true}` | |
 | `actor` | Add, move, or remove actors(!). `false` = remove all actors instantly; `clear` = remove all with exit animations | `"alice->center, bob->left"`, `"!alice"`, or `"false, alice->right"` | |
-| `animate` | One-shot actor animation, not saved: `lunge`, `recoil`, `hurt`, `hop`, `shake`, `shiver`, `nod`, `bounce`, `flash`. Same as `anim=` in `actor` props | `"chimera lunge"`, `"chimera lunge, mc recoil(intensity=1.3)"`, `"bram hurt(facing=mc)"` | |
+| `animate` | One-shot actor animation, not saved: `lunge`, `recoil`, `hurt`, `hop`, `shake`, `shiver`, `nod`, `bounce`, `flash`, `tumble`, `flicker`, `stretch`. Same as `anim=` in `actor` props | `"chimera lunge"`, `"chimera lunge, mc recoil(intensity=1.3)"`, `"bram hurt(facing=mc)"` | |
 | `screen_shake` | Shake the scene art (background + actors); dialogue stays still. One-shot | `0.5`, `true`, `{intensity: 1, duration: 0.6}` | |
 | `screen_flash` | Pulse the scene art to a colour and back to the current grade. `red`, `white` or any grade preset. One-shot | `"red"`, `"white#0.6"`, `{color: "red", duration: 0.8}` | |
 | `panel_actor` | List a character in the scene's actor panel without staging art. `!id` removes; `false` clears. Staged actors are listed automatically | `"alice"`, `"alice, bob"`, `"!alice"`, `false` | |
@@ -78,6 +79,8 @@ props, so they are unaffected.
 | Param | Description | Example |
 |-------|-------------|---------|
 | `intro` | Play block 1 on first visit, block 2 on repeat visits | `{intro: true}` |
+| `talk` | Make the scene a talk event of a character: a click on them plays the first waiting one before their usual dialogue. See ->characters.people_in_rooms | `{talk: "mira", if: "key_found = 1"}` |
+| `mark` | On a room event or a talk event: show this mark on the room or the character while it waits. See ->dungeons.travel_dungeons | `{if: "rose_met = 0", mark: "heart"}` |
 
 ### intro
 
@@ -105,6 +108,22 @@ Column 1 (before `%`) plays on first visit. Column 2 (after `%`) plays on every 
 **Note:** Column 2 must exist. If missing, the engine logs an error.
 
 ---
+
+## Room Params
+
+Params on a `^` room line. These are not actions — they configure the room itself. See ->dungeons.travel_dungeons.
+
+| Param | Description | Example |
+|-------|-------------|---------|
+| `if` / `ifOr` | The room exists for the player only while the condition holds: it cannot be entered, and a travel map and room bar leave it out. Re-evaluated live | `{if: "cellar_found = 1"}` |
+| `active` / `activeOr` | The room is shut unless the condition holds: it cannot be entered, and a travel map and room bar show it locked | `{active: "library_card = 1"}` |
+| `active_hint` | The notice shown when the player tries to enter the room while it is shut | `{active_hint: "The library is for card holders."}` |
+
+```text
+^library{active: "library_card = 1", active_hint: "The library is for card holders."}
+```
+
+A scene's `{enter: "…"}` passes both conditions.
 
 ## Encounter Params
 
@@ -146,16 +165,18 @@ Params on a choice (`!`, `~` or `>`). These are not actions — they configure t
 |-------|-------------|---------|
 | `if` / `ifOr` | Show the choice only while the condition holds | `{if: "has_key = 1"}` |
 | `active` / `activeOr` | Show the choice, but grey it out unless the condition holds | `{active: "_item_on(riko, lockpick) = true"}` |
-| `clue` | Highlight the choice until the player takes it | `{clue: true}` |
+| `active_hint` | The notice shown when the player picks the locked choice. Replaces the reasons its requirements give on their own | `{active: "_item_count(rusty_key) > 0", active_hint: "The door is locked."}` |
+| `mark` | Show this mark in front of the choice and on its character, encounter or room while the choice can be reached and is on offer; dimmed while it is locked. Replaces the automatic quest mark; `false` = no mark. See ->dungeons.marks | `{mark: "clue"}`, `{mark: false}` |
 | `no_visited` | Never mark the choice visited (it stays undimmed) — for options meant to be picked repeatedly, e.g. a sequence puzzle | `{no_visited: true}` |
-| `wip` | Mark a branch as unwritten: greys the choice out permanently and prefixes `[wip]` to its label | `{wip: true}` |
+| `wip` | Mark a branch as unwritten: locks the choice permanently and prefixes `[wip]` to its label. Picking it says it is coming in a future update | `{wip: true}` |
 | `point` | Draw the choice on the picture at a point of the layout `inspect` switched on, instead of in the menu. Picking it zooms the picture toward the point. See ->dungeons.scene_points | `{point: "desk", scene: "&look_desk"}` |
 
 ### wip
 
-An authoring marker for a branch that isn't written yet. The choice renders greyed out and
-unclickable — the same `unavailable` styling as a failed `active` condition — with `[wip]` prefixed
-to its label, so planned options stay visible in-game without being reachable.
+A marker for a branch that isn't written yet. The choice renders locked (the same `unavailable`
+styling as a failed `active` condition) with `[wip]` prefixed to its label, so planned options stay
+visible in-game without being reachable. Picking it shows the notice "Coming in a future update.";
+an `active_hint` on the choice replaces it (`{wip: true, active_hint: "Coming in version 2."}`).
 
 ```
 @crossroads
@@ -164,7 +185,7 @@ to its label, so planned options stay visible in-game without being reachable.
 Two roads lead away from the crossroads.
 ```
 
-The player sees `[wip] Head south`, greyed out.
+The player sees `[wip] Head south`, locked.
 
 Unconditional — unlike `active`, there is no condition to satisfy and no way to enable it. It also
 takes no action handler, so the choice can never fire. Placeholders in the label still resolve
@@ -173,29 +194,28 @@ normally (`|my|`, `if{}` logic, text styles).
 **Note:** a row whose choices are *all* `wip` leaves the player with nothing to pick. Keep at least
 one live choice, or an `exit`, in every row.
 
+### active_hint
+
+A locked choice stays clickable. Picking it shows a notice with the reason, and nothing else happens.
+
+```
+~Open the cellar door{active: "_item_count(rusty_key) > 0", active_hint: "The door is locked. The key must be somewhere upstairs.", scene: "cellar"}
+```
+
+- Without `active_hint`, a choice locked only by `active` shows no notice: the engine can't guess why a condition fails.
+- Choice actions that lock a choice on their own (`wip`, `enc_sensitive`, or a script's `choice.addRequirement`) bring their own reason. `active_hint` replaces it.
+- Placeholders resolve (`|item(rusty_key)|`).
+- A gallery replay's lock shows no notice.
+
 ### enc_sensitive
 
-Marks a travel/exit choice as encumbrance-sensitive: it greys out and becomes unclickable while the
-party inventory is over capacity (too heavy or too many slots). Authored as `!leave{enc_sensitive: true}`.
+Marks a travel/exit choice as encumbrance-sensitive: it locks while the party inventory is over
+capacity (too heavy or too many slots), and picking it then shows the over-encumbered notice.
+Authored as `!leave{enc_sensitive: true}`.
 A proactive affordance only — the engine also blocks *all* free room-to-room movement while
 over-capacity (map clicks, pathfinding, and `{enter}` actions when no scene is active), so a choice
 without this flag is still stopped, just without the grey-out. No-op unless the game caps the party
 inventory's `max_weight` / `max_size`. Drop items (the auto **Drop** item action) to recover.
-
-### clue
-
-Marks a choice as a hint the player hasn't followed yet. It renders highlighted, and stops standing out the moment it is picked — permanently, since taken choices are remembered in the save.
-
-```
-@chest
-!force<Force it open>{clue: true, loot: "chest1"}
-!leave<Leave it be>
-A heavy chest, its lock crusted shut.
-```
-
-In **map** and **screen** dungeons the encounter itself also glows on the map for as long as it still holds an untaken, visible clue choice — so the player can see there is something here they haven't done, without having to click through everything.
-
-A greyed-out choice never glows: `active` wins over `clue`, so a hint you cannot act on yet stays quiet.
 
 ## Character Actions
 

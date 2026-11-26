@@ -57,6 +57,9 @@ Each slot passes **context props** to registered components, giving them access 
 | `navigation-toolbar` | Buttons in map toolbar | |
 | `overlay-navigation` | Navigation map overlay | `dungeon`, `choices` |
 | `overlay-navigation-side` | Side column, 500px down the left edge of the game area in every dungeon type (panel background in text dungeons, transparent and click-through over the art in map/screen) | `dungeon` |
+| `room-bar-end` | Second row of a travel dungeon's room bar, right-aligned: the game's own buttons (a clock, "wait until evening") | `room` |
+| `travel-map-spot` | On every spot of a travel map and on every room picture of a zoomed spot (a quest pin, a shop sign) | `room`, `rooms` |
+| `travel-map-top` | Header of the travel map, left of Close | `dungeonId` |
 | `scene-content-top` | Inside the dialogue box, above the scene text (every dungeon type) | `sceneId` |
 | `scene-content-bottom` | Inside the dialogue box, below the scene text and choices (every dungeon type) | `sceneId` |
 | `progression-container` | Progression side panel | `activeTab`, `selectedCharacter` |
@@ -93,6 +96,10 @@ Each slot passes **context props** to registered components, giving them access 
 | `gallery` | Gallery tab |
 | `encyclopedia` | Encyclopedia tab |
 | `accolades` | Achievements tab (only when the game defines achievements) |
+
+```javascript
+game.openProgressionTab('encyclopedia'); // any tab id, built-in or added
+```
 
 ### character-tabs
 

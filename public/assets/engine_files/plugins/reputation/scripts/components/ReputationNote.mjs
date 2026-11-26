@@ -21,7 +21,7 @@ function config() {
 
 const clear = () => { if (store.notes.length) store.notes.splice(0); };
 game.on('scene_play', clear);
-game.on('scene_exit_before', clear);
+game.on('event_exit_after', clear);
 
 const ReputationNote = defineComponent({
     components: { CharacterFace },

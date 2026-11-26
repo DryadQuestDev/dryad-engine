@@ -6,6 +6,7 @@ import { Editor } from '../../editor';
 import { Global } from '../../../global/global';
 import { renderManifestDescription, changelogLabels } from '../../../global/views/main-screen/changelog';
 import { startPlaytest } from '../editor-screen/usePlaytest';
+import { parseDungeonRef } from '../../../utility/dungeonRef';
 
 const editor = Editor.getInstance();
 const global = Global.getInstance();
@@ -85,16 +86,19 @@ async function createGame() {
 
 /** Open a game where its writing happens: its starting dungeon's Content tab. */
 async function openGame(id: string) {
-  await editor.setGame(id);
-  if (editor.selectedGame !== id) return;
-  const manifest = editor.games.find(g => g.id === id);
-  if (manifest?.starting_dungeon_id) {
-    editor.state.selectedSubTabs['dungeons'] = 'content';
-    await editor.setDungeon(manifest.starting_dungeon_id, true);
-    await editor.setMainTab('dungeons');
-  } else {
-    await editor.setMainTab('general');
-  }
+  await editor.history.track(async () => {
+    await editor.setGame(id);
+    if (editor.selectedGame !== id) return;
+    const manifest = editor.games.find(g => g.id === id);
+    const startDungeon = manifest?.starting_room ? parseDungeonRef(manifest.starting_room, 'room')?.dungeon : null;
+    if (startDungeon) {
+      editor.state.selectedSubTabs['dungeons'] = 'content';
+      await editor.setDungeon(startDungeon, true);
+      await editor.setMainTab('dungeons');
+    } else {
+      await editor.setMainTab('general');
+    }
+  });
 }
 
 async function playSample(id: string) {

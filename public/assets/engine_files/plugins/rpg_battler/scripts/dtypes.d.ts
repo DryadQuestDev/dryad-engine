@@ -71,6 +71,9 @@ type RpgCharacterBattleState = {
   mergedInto?: string;
 };
 
+/** A cast the battle fires by itself: an ability whose meta.trigger was met. */
+type RpgTriggeredCast = { casterId: string; abilityId: string };
+
 type RpgBattle = {
   id: string;
   battleId: string | null;
@@ -82,6 +85,8 @@ type RpgBattle = {
   /** Ids of mid-battle summoned combatants — deleted from the game on battle end. */
   summoned: string[];
   spawnedEnemies: string[];
+  /** Triggered-ability casts (meta.trigger) queued by a defeat, waiting to be played and resolved. */
+  triggeredCasts?: RpgTriggeredCast[];
   /** Enemy waves in order. A single-wave battle holds exactly one entry. */
   waves: RpgBattleEntry[][];
   /** Index into `waves` of the wave currently on the field. */
@@ -154,13 +159,18 @@ type RpgBattleLogEntry = {
   text?: string;
   effect?: RpgEffectResult;
   abilityId?: string;
+  /** Set on a triggered cast's ability entry (its meta.trigger): the log gives it its own header. */
+  trigger?: string;
   type?: 'turn_start' | 'char_turn_start';
 };
 
 // ── Floating Text ──
 
 type RpgFloatingTextOpts = {
-  characterId: string;
+  /** Whose body the text rises from. May be omitted when `pos` is given. */
+  characterId?: string;
+  /** A viewport point to rise from instead of a body — for a combatant already off the field. */
+  pos?: { x: number; y: number };
   text: string;
   cssClass: string;
   icon?: string | null;

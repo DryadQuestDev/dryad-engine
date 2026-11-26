@@ -46,6 +46,7 @@ const rows = battleConfig?.rows_size || 3;
 | `character_skin_layers` | Skin layer definitions |
 | `character_templates` | Character template definitions |
 | `character_statuses` | Status effect definitions |
+| `status_groups` | Status groups (statuses of one group replace each other) |
 | `character_slot_templates` | Character slot templates |
 
 ### Skills & Abilities

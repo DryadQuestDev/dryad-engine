@@ -1,0 +1,18 @@
+[
+  {
+    "id": "bedroom",
+    "uid": "rexHU91eDPBg",
+    "name": "Bedroom",
+    "x": 850,
+    "y": 620,
+    "image": "assets/engine_files/template_assets/bgs/rikomap_floor2.webp"
+  },
+  {
+    "id": "living_room",
+    "uid": "6k6neHVSk3Gm",
+    "name": "Living room",
+    "x": 1900,
+    "y": 740,
+    "image": "assets/engine_files/template_assets/bgs/rikomap_floor1.webp"
+  }
+]

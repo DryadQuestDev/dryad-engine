@@ -7,6 +7,7 @@ import { Editor } from '../../editor';
 import { Global } from '../../../global/global';
 import { FOCUS_KEY, toggleFocusMode } from '../../focusMode';
 import PlaytestMenu from './PlaytestMenu.vue';
+import HistoryButtons from './HistoryButtons.vue';
 import { continuePlaytest } from './usePlaytest';
 
 type Tab = { id: string; name?: string };
@@ -89,6 +90,7 @@ async function pick(value: string | null) {
   <div class="focus-strip">
     <Button icon="pi pi-window-minimize" text size="small" class="focus-exit" aria-label="Show the full header"
       v-tooltip.bottom="`Show the full header (${FOCUS_KEY})`" @click="toggleFocusMode" />
+    <HistoryButtons size="small" />
 
     <nav class="focus-crumbs">
       <template v-for="(crumb, i) in crumbs" :key="crumb.kind">

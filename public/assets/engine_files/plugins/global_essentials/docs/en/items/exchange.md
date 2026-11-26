@@ -24,18 +24,19 @@ Use actions to open exchanges:
 
 Both actions are **event delayed** - they wait for the current scene to finish before opening.
 
-On a choice, the action also marks the option: a chest (`loot`) or scales (`trade`) before its label, and a class on the row.
+On a choice, the action also marks the option: a chest (`loot`) or scales (`trade`) before its label, and a class on the row. A `{loot}` into a crafting station (an inventory with recipes, recipe groups or `interactive`) shows its recipe group's `icon` instead, or a hammer when the group has none (`station`).
 
 ```text
 !loot{loot: "chest_inventory"}
 ~Browse her wares{trade: "merchant_inventory"}
+!cook<Cook>{loot: "tavern_oven"}
 ```
 
 | Selector | Element |
 |---|---|
-| `.choice-list .choice.loot-choice` / `.trade-choice` | The whole option row |
-| `.loot-badge` / `.trade-badge` | Badge wrapper (unmasked; its `::before` / `::after` can bracket the icon) |
-| `.loot-icon` / `.trade-icon` | The glyph, painted in the text colour |
+| `.choice-list .choice.loot-choice` / `.trade-choice` / `.station-choice` | The whole option row |
+| `.loot-badge` / `.trade-badge` / `.station-badge` | Badge wrapper (unmasked; its `::before` / `::after` can bracket the icon) |
+| `.loot-icon` / `.trade-icon` / `.station-icon` | The glyph, painted in the text colour |
 
 Hide the badge in your game's CSS to drop the icon.
 

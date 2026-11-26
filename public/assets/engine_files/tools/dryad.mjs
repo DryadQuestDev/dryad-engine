@@ -1680,6 +1680,44 @@ var RAW_GRADE_PRESETS = {
     rays_angle: 0,
     actor_strength: 0.8
   },
+  // A magic high, stark and bright (user: "more stark bright colors"). The one preset that pushes
+  // saturation PAST the source, with contrast up and no tint at all: a tint drags every colour toward
+  // itself and muddies the spectrum. Brightness stays at 1: tuned at 1.35 on a night plate it
+  // clipped already-bright pastel plates to white. The colour comes from the kaleidoscope (prism) and
+  // a magenta → yellow → cyan sky band; actors take only half, so faces stay true.
+  prismatic: {
+    brightness: 1,
+    saturate: 2.6,
+    contrast: 1.25,
+    hue: 0,
+    r: 255,
+    g: 255,
+    b: 255,
+    tint_amount: 0,
+    shadow_r: 96,
+    shadow_g: 64,
+    shadow_b: 255,
+    shadow_amount: 0.08,
+    highlight_r: 255,
+    highlight_g: 240,
+    highlight_b: 160,
+    highlight_amount: 0,
+    sky_top_r: 255,
+    sky_top_g: 64,
+    sky_top_b: 255,
+    sky_mid_r: 255,
+    sky_mid_g: 255,
+    sky_mid_b: 96,
+    sky_bottom_r: 64,
+    sky_bottom_g: 255,
+    sky_bottom_b: 255,
+    sky_amount: 0.4,
+    vignette: 0,
+    rays: 0.5,
+    rays_angle: 15,
+    prism: 0.85,
+    actor_strength: 0.5
+  },
   nightmare: {
     brightness: 0.48,
     saturate: 0.25,
@@ -1741,7 +1779,7 @@ var RAW_FLASH_PRESETS = {
 
 // src/utility/contentVocabulary.ts
 var AMBIENT_KINDS = ["fireflies", "motes", "embers"];
-var ONE_SHOT_ANIMS = ["lunge", "recoil", "hurt", "hop", "shake", "shiver", "nod", "bounce", "flash"];
+var ONE_SHOT_ANIMS = ["lunge", "recoil", "hurt", "hop", "shake", "shiver", "nod", "bounce", "flash", "tumble", "flicker", "stretch"];
 var BUILTIN_LISTS = {
   grade_presets: Object.keys(RAW_GRADE_PRESETS),
   flash_presets: [...Object.keys(RAW_FLASH_PRESETS), ...Object.keys(RAW_GRADE_PRESETS)],
@@ -1753,7 +1791,7 @@ var CHOICE_KEYS = {
   ifOr: { help: "Show the choice while any clause holds.", value: "condition" },
   active: { help: "Show the choice, greyed out unless the condition holds.", value: "condition" },
   activeOr: { help: "Grey the choice out unless any clause holds.", value: "condition" },
-  clue: { help: "Highlight the choice until the player takes it.", value: "boolean" },
+  mark: { help: "Show this mark in front of the choice, and next to the character, the encounter or the place, while the choice is on offer. It replaces the quest mark the engine would put there. false = no mark at all.", value: { oneOf: [{ ref: "marks" }, "boolean"] } },
   no_visited: { help: "Never mark the choice visited.", value: "boolean" },
   ignore_replay: { help: "Skip this menu in a gallery replay.", value: "boolean" }
 };
@@ -1763,6 +1801,11 @@ var DATA_KEYS = {
 };
 var HEADER_KEYS = {
   room: {
+    if: { help: "The room exists for the player only while the condition holds: it cannot be entered, and a travel map and room bar leave it out.", value: "condition" },
+    ifOr: { help: "The room exists for the player while any clause holds.", value: "condition" },
+    active: { help: "The room is shut unless the condition holds: it cannot be entered, and a travel map and room bar show it locked.", value: "condition" },
+    activeOr: { help: "The room is shut unless any clause holds.", value: "condition" },
+    active_hint: { help: "The notice shown when the player tries to enter the room while it is shut.", value: "text" },
     __meta: DATA_KEYS.__meta
   },
   encounter: {
@@ -1778,15 +1821,20 @@ var HEADER_KEYS = {
     ifOr: { help: "Play the scene as a room event when any clause holds.", value: "condition" },
     rooms: { help: "The event also fires in these rooms.", value: { list: { ref: "room" } } },
     repeat: { help: "The event can fire again.", value: "boolean" },
+    talk: { help: "Make the scene a talk event of this character: a click on the character where they stand plays the first talk event whose `if` holds and that has not played yet (or has `repeat`), before their usual dialogue. The scene no longer plays on entering its room.", value: { ref: "character_templates" } },
+    mark: { help: "On a room event or a talk event: show this mark next to the room or the character while it is waiting to play, instead of the quest mark the engine would put there. false = no mark at all.", value: { oneOf: [{ ref: "marks" }, "boolean"] } },
     intro: { help: "Play block 1 on the first visit, block 2 after.", value: "boolean" },
     view: { help: "List the scene in the gallery under this name.", value: "text" },
     replay: { help: "Actions that set the stage when the scene is replayed from the gallery.", value: "any" },
+    story_point: { help: `List the scene in the debug panel's Story Points tab under this name, to play it by itself in a playtest. "Group / Name" files it under a group.`, value: "text" },
+    story_setup: { help: "Actions run on a new game before the scene plays from the Story Points tab: the flags, properties and character state the scene expects. A plain flag name is this dungeon's flag.", value: "any" },
     __meta: DATA_KEYS.__meta
   },
   template: {
     if: { help: "Use this variant only while the condition holds.", value: "condition" },
     ifOr: { help: "Use this variant while any clause holds.", value: "condition" },
     progress: { help: "Quest log entry: 1 completes the goal, 2 the quest.", value: "number" },
+    mark: { help: "Quest log entry: false = never put a quest mark where the content leads to this log.", value: "boolean" },
     __meta: DATA_KEYS.__meta
   }
 };
@@ -2137,6 +2185,7 @@ function checkSceneRef(c, p) {
   const v = p.text;
   const start = p.start;
   if (!v || v === "next" || v.startsWith("shift:") || v.includes("|")) return;
+  c.links?.push({ text: v, start, ref: "scene" });
   if (v.startsWith("&")) {
     const parts2 = v.slice(1).split(".");
     if (parts2.length > 2) {
@@ -2230,6 +2279,7 @@ function checkSceneRef(c, p) {
 function checkRoom(c, p, fatal) {
   const v = p.text;
   if (!v || v.includes("|")) return;
+  c.links?.push({ text: v, start: p.start, ref: "room" });
   const dot = v.indexOf(".");
   const d = dot === -1 ? c.self : checkDungeonId(c, v.slice(0, dot), p.start);
   if (!d) return;
@@ -2253,6 +2303,7 @@ function checkQuestLog(c, p) {
     v = v.slice(1);
     start += 1;
   }
+  c.links?.push({ text: v, start, ref: "quest_log" });
   const parts = v.split(".");
   if (parts.length !== 3 && parts.length !== 4) {
     report(c, { severity: "warning", start, end: start + v.length, message: `'${v}' is not a quest log: write quest.goal.log or dungeon.quest.goal.log` });
@@ -2338,6 +2389,7 @@ function checkRef(c, spec, p, severity) {
     if (dot !== -1) piece2 = { text: piece2.text.slice(0, dot), start: piece2.start };
   }
   const sev = severity ?? (spec.fatal ? "error" : "warning");
+  if (c.links && piece2.text && !SPECIAL_REFS.has(spec.ref) && !(spec.ref in BUILTIN_LISTS)) c.links.push({ text: piece2.text, start: piece2.start, ref: spec.ref });
   switch (spec.ref) {
     case "any":
       return null;
@@ -2715,12 +2767,14 @@ function checkProse(c, text) {
     const ref2 = m[2] === "item" ? "item_templates" : m[2] === "status" ? "character_statuses" : !m[2] || m[2] === "record" ? "records" : null;
     if (!ref2) continue;
     const idStart = m.index + 2 + m[1].length + (m[2] ? m[2].length + 1 : 0);
+    c.links?.push({ text: m[3], start: idStart, ref: ref2 });
     checkId(c, ref2, m[3], idStart);
   }
   for (const m of text.matchAll(/\|\$([\w.]+?)(?:~\d+)?\|/g)) {
-    if (c.scope.inTemplate && !m[1].includes(".")) continue;
     const id = m[1];
     const s = m.index + 2;
+    c.links?.push({ text: id, start: s, ref: "template" });
+    if (c.scope.inTemplate && !id.includes(".")) continue;
     if (c.self.templates.has(id)) continue;
     const dot = id.indexOf(".");
     if (dot !== -1) {
@@ -2796,7 +2850,10 @@ function checkProse(c, text) {
     } else if (atParagraphStart) {
       atParagraphStart = false;
       const m = line.match(/^(\w+)(!?):\s/);
-      if (m && !/^\d+$/.test(m[1])) checkId(c, "character", m[1], offset2);
+      if (m && !/^\d+$/.test(m[1])) {
+        c.links?.push({ text: m[1], start: offset2, ref: "character" });
+        checkId(c, "character", m[1], offset2);
+      }
     }
     offset2 += line.length + 1;
   }
@@ -2806,6 +2863,7 @@ function checkObject(c, s, e, place) {
   const entries = scanObject(c.text, s, e);
   const vocab = c.lint.vocab;
   const wip = place.kind !== "header" && entries.some((x) => x.key === "wip" && x.value === "true");
+  const quiet = wip && c.links ? { ...c, out: [] } : null;
   for (const entry of entries) {
     const { key } = entry;
     if (key === "__meta") continue;
@@ -2870,6 +2928,7 @@ function checkObject(c, s, e, place) {
       continue;
     }
     if (action.value && !wip) checkEntry(c, key, action.value, entry);
+    else if (action.value && quiet) checkEntry(quiet, key, action.value, entry);
   }
 }
 function lineAround(text, at2) {
@@ -2896,10 +2955,10 @@ function checkActionText(c, text) {
     checkObject(c, s, e, onChoiceLine(text, s) ? { kind: "choice" } : { kind: "paragraph" });
   }
 }
-function checkRefsInText(text, params, scope, lint, self) {
+function checkRefsInText(text, params, scope, lint, self, links) {
   const out = [];
   if (params) {
-    const c2 = { lint, self, out, scope, text };
+    const c2 = { lint, self, out, scope, text, links };
     const [s, e] = findBraces(text)[0] ?? [-1, -1];
     if (s === -1) return out;
     if (params === "ignored") {
@@ -2914,9 +2973,11 @@ function checkRefsInText(text, params, scope, lint, self) {
   }
   const { text: live, toOriginal } = stripCommentLinesMapped(text);
   const sanitized = stripCodeBlocks(live);
-  const c = { lint, self, out, scope, text: sanitized };
+  const found = [];
+  const c = { lint, self, out, scope, text: sanitized, links: links && found };
   checkActionText(c, sanitized);
   if (scope.prose) checkProse(c, sanitized);
+  for (const p of found) links.push({ ...p, start: toOriginal(p.start) });
   for (const issue of out) {
     const s = toOriginal(issue.start);
     const delta = s - issue.start;
@@ -9720,6 +9781,126 @@ function lintDungeonContent(source, doc, ctx) {
   return issues;
 }
 
+// src/utility/contentLinks.ts
+var JUMP = /(?:^|[\s,{])(scene|redirect|choices|choices_over)\s*:\s*["“”']([^"“”']*)["“”']/g;
+var END = /(?:^|[\s,{])(exit|enter)\s*:/g;
+var QUEST = /(?:^|[\s,{])quest\s*:\s*["“”']([^"“”']*)["“”']/g;
+var FLAG = /(?:^|[\s,{])flag\s*:\s*["“”']([^"“”']*)["“”']/g;
+var INLINE_KEYWORDS = ["ifOr", "if", "else", "fi"];
+function closingBrace(text, open) {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote || quote === "\u201C" && c === "\u201D") quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "\u201C") quote = c;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+function keywordBefore(text, open) {
+  for (const word of INLINE_KEYWORDS) {
+    const start = open - word.length;
+    if (start < 0 || text.slice(start, open) !== word) continue;
+    if (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) continue;
+    return word;
+  }
+  return "";
+}
+function eachAction(val, visit) {
+  if (!val || !val.includes("{")) return;
+  let condition = {};
+  for (let i = val.indexOf("{"); i !== -1; i = val.indexOf("{", i + 1)) {
+    const close = closingBrace(val, i);
+    if (close === -1) break;
+    const inside = val.slice(i + 1, close);
+    const keyword = keywordBefore(val, i);
+    if (keyword) {
+      const text = inside.trim();
+      if (keyword === "if") condition = text ? { if: text } : {};
+      else if (keyword === "ifOr") condition = text ? { ifOr: text } : {};
+      else if (keyword === "else") condition = text ? { if: text } : {};
+      else condition = {};
+    } else {
+      visit(inside, condition);
+    }
+    i = close;
+  }
+}
+function extractLinks(val) {
+  const links = [];
+  eachAction(val, (inside, condition) => {
+    for (const match of inside.matchAll(JUMP)) {
+      links.push({ kind: match[1], to: match[2].trim(), ...condition });
+    }
+    for (const match of inside.matchAll(END)) {
+      links.push({ kind: match[1], ...condition });
+    }
+  });
+  return links;
+}
+function extractFlagWrites(val) {
+  const writes = [];
+  eachAction(val, (inside) => {
+    for (const match of inside.matchAll(FLAG)) {
+      if (match[1].trim()) writes.push(match[1].trim());
+    }
+  });
+  return writes;
+}
+function extractQuests(val) {
+  const quests = [];
+  eachAction(val, (inside, condition) => {
+    for (const match of inside.matchAll(QUEST)) {
+      for (const log of match[1].split(",")) {
+        const trimmed = log.trim().replace(/^\$/, "");
+        if (trimmed) quests.push({ log: trimmed, ...condition });
+      }
+    }
+  });
+  return quests;
+}
+function extractActionNames(val) {
+  const names = /* @__PURE__ */ new Set();
+  eachAction(val, (inside) => {
+    let depth = 0;
+    let quote = "";
+    let word = "";
+    for (const c of inside) {
+      if (quote) {
+        if (c === quote || quote === "\u201C" && c === "\u201D") quote = "";
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "\u201C") {
+        quote = c;
+        word = "";
+        continue;
+      }
+      if (c === "{" || c === "[") {
+        depth++;
+        word = "";
+        continue;
+      }
+      if (c === "}" || c === "]") {
+        depth--;
+        word = "";
+        continue;
+      }
+      if (depth === 0 && /[A-Za-z0-9_]/.test(c)) {
+        word += c;
+        continue;
+      }
+      if (c === ":" && depth === 0 && word && /^[A-Za-z_]/.test(word)) names.add(word);
+      if (!/\s/.test(c)) word = "";
+    }
+  });
+  return [...names];
+}
+
 // src/utility/schema.ts
 var imageExtensions = ["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg"];
 var videoExtensions = ["mp4", "webm", "ogg", "mov", "avi"];
@@ -9800,8 +9981,11 @@ function parseText(text) {
     switch (paragraphType) {
       case "^":
         {
+          const roomParams = paragraphContent.match(/\{.*\}\s*$/);
+          if (roomParams) paragraphContent = paragraphContent.slice(0, roomParams.index);
           paragraphContent = paragraphContent.replace(".", "").trim();
           room_id = paragraphContent;
+          if (roomParams) arr.push({ id: "^" + room_id, val: "", params: roomParams[0].trim() });
         }
         break;
       case "#":
@@ -9980,6 +10164,18 @@ function finalizeParsedObject(obj, codeBlockPlaceholders) {
   if (obj.val === "") {
     delete obj.val;
   }
+  if (typeof obj.val === "string" && typeof obj.id === "string" && (obj.id[0] === "#" || obj.id[0] === "@")) {
+    if (obj.id[0] === "#") {
+      const links = extractLinks(obj.val);
+      if (links.length) obj.links = links;
+    }
+    const quests = extractQuests(obj.val);
+    if (quests.length) obj.quests = quests;
+    const flags = extractFlagWrites(obj.val);
+    if (flags.length) obj.flags = flags;
+    const actions = extractActionNames(obj.val);
+    if (actions.length) obj.actions = actions;
+  }
   if (obj.params && typeof obj.params === "string") {
     let paramsStr = obj.params.replace(/[""]/gi, '"');
     paramsStr = paramsStr.replace(/\.(?!\d)/g, "__dot__");
@@ -10041,13 +10237,27 @@ function stripHighlights(text) {
 }
 
 // src/utility/contentParsed.ts
-function sourceHash(raw, configText) {
+var PARSER_VERSION = 5;
+function roomPicturesOf(roomsText) {
+  if (!roomsText) return [];
+  try {
+    const rooms = JSON.parse(roomsText);
+    if (!Array.isArray(rooms)) return [];
+    return [...new Set(rooms.map((room) => room?.image).filter((image) => typeof image === "string" && !!image))].sort();
+  } catch {
+    return [];
+  }
+}
+function sourceHash(raw, configText, roomPictures = []) {
   let config = configText;
   try {
     config = JSON.stringify(JSON.parse(configText));
   } catch {
   }
-  const text = `${raw}\0${config}`;
+  const pictures = roomPictures.length ? `\0pictures:${roomPictures.join("\n")}` : "";
+  return textHash(`${raw}\0${config}\0parser${PARSER_VERSION}${pictures}`);
+}
+function textHash(text) {
   let h1 = 3735928559;
   let h2 = 1103547991;
   for (let i = 0; i < text.length; i++) {
@@ -10059,7 +10269,7 @@ function sourceHash(raw, configText) {
   h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
-function buildContentParsed(raw, config, mapSize, source) {
+function buildContentParsed(raw, config, mapSize, source, pictureSizes = {}) {
   const lines = parseText(stripMeta(stripHighlights(raw)));
   const params = JSON.parse(JSON.stringify(config));
   delete params.dungeon_content;
@@ -10067,6 +10277,7 @@ function buildContentParsed(raw, config, mapSize, source) {
     params.map_width = mapSize.width;
     params.map_height = mapSize.height;
   }
+  if (Object.keys(pictureSizes).length) params.picture_sizes = pictureSizes;
   lines.unshift({ id: "_config_", params, ...source ? { source } : {} });
   return lines;
 }
@@ -10395,7 +10606,8 @@ function parse4(args) {
       const raw = read(path2.join(dir, "content_raw.txt"));
       if (raw === null) continue;
       const configText = read(path2.join(dir, "config.json"));
-      const hash = sourceHash(raw, configText ?? "");
+      const roomPictures = roomPicturesOf(read(path2.join(dir, "rooms.json")));
+      const hash = sourceHash(raw, configText ?? "", roomPictures);
       const parsedFile = path2.join(dir, "content_parsed.json");
       let stored;
       try {
@@ -10416,7 +10628,13 @@ function parse4(args) {
         mapSize = imageSize(path2.join(args.assets, config.image.replace(/^\/?assets\//, "")));
         if (!mapSize) console.warn(`${id}: image not found or unreadable: ${config.image}`);
       }
-      fs3.writeFileSync(parsedFile, JSON.stringify(buildContentParsed(raw, config, mapSize, { hash }), null, 2), "utf8");
+      const pictureSizes = {};
+      for (const image of roomPictures) {
+        const size = imageSize(path2.join(args.assets, image.replace(/^\/?assets\//, "")));
+        if (size) pictureSizes[image] = { width: size.width, height: size.height };
+        else console.warn(`${id}: room picture not found or unreadable: ${image}`);
+      }
+      fs3.writeFileSync(parsedFile, JSON.stringify(buildContentParsed(raw, config, mapSize, { hash }, pictureSizes), null, 2), "utf8");
       console.log(`regenerated ${path2.relative(process.cwd(), parsedFile)}`);
       written++;
     }

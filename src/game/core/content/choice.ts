@@ -1,6 +1,12 @@
 import { ComputedRef } from "vue";
 import { Game } from "../../game";
 import { devLogOn, devLogChoice } from "../../utils/devLog";
+import { Global } from "../../../global/global";
+
+interface ChoiceRequirement {
+  isMet: () => boolean;
+  hint?: () => string;
+}
 
 export class Choice {
 
@@ -29,8 +35,17 @@ export class Choice {
   public isAvailable: ComputedRef<boolean>; // active
 
   /**
-   * Locale string id shown when the player clicks this choice while it is grayed out
-   * (e.g. "recipe_already_learned"). Without one the generic "items_no_use" shows.
+   * The `active` condition on its own, apart from the requirements, so `lockedHint` can tell what
+   * locks the choice. Unset when nothing built one (the choice has no `active` lock of its own).
+   */
+  public activeCheck?: () => boolean;
+
+  /** Added with `addRequirement`; `isAvailable` ANDs them onto the `active` condition. */
+  private requirements: ChoiceRequirement[] = [];
+
+  /**
+   * Item menu only: locale string id shown when the player clicks this choice while it is grayed
+   * out (e.g. "recipe_already_learned"). Without one the generic "items_no_use" shows.
    */
   public unavailableNotificationId?: string;
 
@@ -62,6 +77,56 @@ export class Choice {
       : this.isAvailable.value;
   }
 
+  /**
+   * Lock the choice until `isMet` passes, on top of its `active` condition and any other
+   * requirement. `hint` explains it when the player picks the locked choice; it is read at that
+   * moment, so it can quote live numbers. Call it from a choice modifier: `isAvailable` reads the
+   * list when it evaluates, and a requirement added after the choice is first shown is missed
+   * until something the computed tracks changes.
+   */
+  public addRequirement(isMet: () => boolean, hint?: () => string): void {
+    this.requirements.push({ isMet, hint });
+  }
+
+  /** Whether every requirement added with `addRequirement` is met. */
+  public requirementsMet(): boolean {
+    return this.requirements.every((req) => req.isMet());
+  }
+
+  /**
+   * Why the choice is locked, as text for a notice: its `active_hint` param when it has one,
+   * else the hints of the unmet requirements, one per line. Empty when neither its `active`
+   * condition nor a requirement is what locks it (a gallery replay's lock).
+   */
+  public lockedHint(): string {
+    const activeFails = this.activeCheck ? !this.activeCheck() : false;
+    const unmet = this.requirements.filter((req) => !req.isMet());
+    if (!activeFails && !unmet.length) {
+      return '';
+    }
+    if (this.params.active_hint) {
+      return String(this.params.active_hint);
+    }
+    return unmet.map((req) => req.hint?.() || '').filter(Boolean).join('<br>');
+  }
+
+  /**
+   * Notify the player why the choice is locked, if `lockedHint` has a reason. A notice already
+   * on screen is not repeated, so mashing the choice's number key stacks nothing.
+   */
+  public notifyLocked(): void {
+    const hint = this.lockedHint();
+    if (!hint) {
+      return;
+    }
+    const game = Game.getInstance();
+    const message = game.resolveString(hint, true).output;
+    if (Global.getInstance().notifications.value.some((n) => n.message === message)) {
+      return;
+    }
+    game.showNotification(message);
+  }
+
   public isChoiceVisible(): boolean {
     // Same hazard as isChoiceAvailable: reached through Vue's reactive proxy the ref is
     // already unwrapped, reached raw it is a ComputedRef — and a ComputedRef is a truthy
@@ -71,23 +136,11 @@ export class Choice {
       : this.isVisible?.value ?? true;
   }
 
-  /**
-   * A `{clue: true}` choice the player hasn't taken yet — a hint worth highlighting.
-   * It stops being a clue the moment it is picked, and stays taken across saves
-   * (visitedChoices is persisted).
-   */
-  public isClue(): boolean {
-    if (!this.params.clue || !this.id) {
-      return false;
-    }
-    return !Game.getInstance().dungeonSystem.usedDungeonData.value.visitedChoices.has(this.id);
-  }
-
 
 
   public do() {
-    // if the choice is not available(active), don't do it
     if (!this.isChoiceAvailable()) {
+      this.notifyLocked();
       return;
     }
 

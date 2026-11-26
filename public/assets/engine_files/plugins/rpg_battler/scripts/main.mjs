@@ -2,8 +2,8 @@
 
 import { currentRpgBattle, addFloatingText, pushLog } from './rpg-battle-state.mjs';
 import { isBattleScenePauseActive, teardownBattleScenes, resetBattleScenes } from './rpg-battle-scenes.mjs';
-import { initBattleTracking, summonCombatant, summonFromTemplate, sideAtUnitCap, previewAbilityUsable, spawnEnemies, splitOverflowWaves } from './rpg-battle-flow.mjs';
-import { checkStaggerThreshold, getEffectivePower, applyDefenses, applyDamageInstance, applyHeal, applyStatusEffect, logEffect, getSide, isCharAlive, isSupport, getStatusDefinitions } from './rpg-battle-effects.mjs';
+import { initBattleTracking, summonCombatant, summonFromTemplate, sideAtUnitCap, previewAbilityUsable, spawnEnemies, splitOverflowWaves, assignBattleIndices } from './rpg-battle-flow.mjs';
+import { checkStaggerThreshold, getEffectivePower, applyDefenses, applyDamageInstance, applyHeal, applyStatusEffect, logEffect, getSide, isCharAlive, isSupport, getStatusDefinitions, getNeighbors } from './rpg-battle-effects.mjs';
 import { registerAspectRenderers } from './aspect-renderers.mjs';
 import { RpgBattleScreen } from './components/RpgBattleScreen.mjs';
 import { playProjectileAt } from './rpg-battle-anims.mjs';
@@ -359,7 +359,7 @@ function resolveSceneDefaultBackground() {
 
 // ── Battle preload: who can receive which status ──
 
-const FRIENDLY_TARGETS = new Set(['self', 'ally', 'self_and_ally', 'all_allies']);
+const FRIENDLY_TARGETS = new Set(['self', 'ally', 'self_and_ally', 'all_allies', 'adjacent_allies']);
 
 /**
  * The statuses one ability can put on someone, sorted by who receives them – read from where each
@@ -668,21 +668,8 @@ game.registerService('rpg_battle', {
       };
     }
 
-    // Compute battle indices for duplicate names
-    const nameGroups = {};
-    for (const id of allCombatants) {
-      const name = game.getCharacter(id)?.getTrait('name') || id;
-      if (!nameGroups[name]) nameGroups[name] = [];
-      nameGroups[name].push(id);
-    }
-    for (const name in nameGroups) {
-      const ids = nameGroups[name];
-      if (ids.length > 1) {
-        ids.forEach((id, i) => { battle.charState[id].battleIndex = i + 1; });
-      }
-    }
-
     currentRpgBattle.value = battle;
+    assignBattleIndices(allCombatants);
 
     // Initialize ability states, tokens from source stats, sort turn order, start turn 1
     initBattleTracking();
@@ -886,7 +873,7 @@ game.registerService('rpg_battle', {
     if (!battle) return 0;
     const target = game.getCharacter(targetId);
     if (!target || !(amount > 0)) return 0;
-    // The dead don't heal — a defeated combatant awaiting processDeaths must stay at 0.
+    // The dead don't heal — a defeated combatant awaiting the death sweep must stay at 0.
     if (target.getResource('health') <= 0) return 0;
     const caster = opts.casterId ? (game.getCharacter(opts.casterId) || null) : null;
     const { healed, raw } = applyHeal(caster, target, amount);
@@ -927,36 +914,7 @@ game.registerService('rpg_battle', {
    * @returns {string[]}
    */
   getNeighbors(targetId, count = 1, includeSelf = false) {
-    const battle = currentRpgBattle.value;
-    if (!battle || !targetId) return [];
-    // Supports stand outside the line: they have no neighbors and are never one.
-    if (isSupport(targetId)) return [];
-    // Positions come from the FULL roster, not the living, so a combatant that just died still has
-    // a place in the line and can still spread something outward. Only living ids are returned, and
-    // the walk steps over corpses — so for a living target this matches splash's alive-only pool.
-    const roster = battle.playerParty.includes(targetId) ? battle.playerParty : battle.enemyParty;
-    const party = roster.filter(id => !isSupport(id));
-    const idx = party.indexOf(targetId);
-    if (idx === -1) return [];
-
-    const nextAlive = (step) => {
-      for (let i = idx + step; i >= 0 && i < party.length; i += step) {
-        if (isCharAlive(party[i])) return party[i];
-      }
-      return null;
-    };
-
-    const out = [];
-    if (count > 0) {
-      const left = nextAlive(-1);
-      if (left) out.push(left);
-      if (out.length < count) {
-        const right = nextAlive(1);
-        if (right) out.push(right);
-      }
-    }
-    const neighbours = out.slice(0, count);
-    return includeSelf && isCharAlive(targetId) ? [targetId, ...neighbours] : neighbours;
+    return getNeighbors(targetId, count, includeSelf);
   },
   applyStatus(casterId, targetId, statusId, stacks, duration) {
     const battle = currentRpgBattle.value;
@@ -1047,6 +1005,7 @@ game.registerAction('battle', {
     '{battle: {enemies: [{character_id: "goblin", amount: 3}], background: "forest"}}',
   ],
   eventDelayed: true,
+  movesFlow: true,
   choiceModifier: markFightChoice,
   /** @param {StartBattleActionValue} value */
   action(value) {

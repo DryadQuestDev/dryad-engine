@@ -16,6 +16,10 @@ export type EntityTraitObject = SchemaToType<typeof EntityTraitSchema>;
 
 // Data-only trait tabs (dungeon/inventory traits): values are read straight from template data,
 // never from a live instance, so is_persistent has no effect there and is hidden from the form.
-// Character and item traits keep it (character.ts / item.ts getTrait consult it).
+// Item traits keep it (item.ts getTrait consults it).
 const { is_persistent: _omitted, ...dataTraitFields } = EntityTraitSchema;
 export const DataEntityTraitSchema = dataTraitFields as Omit<typeof EntityTraitSchema, 'is_persistent'>;
+
+// Character traits: restoring a save rebuilds each character from its template and replays what the
+// game wrote, so a template edit already reaches old saves and nothing needs is_persistent.
+export const CharacterTraitSchema = DataEntityTraitSchema;

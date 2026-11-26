@@ -260,6 +260,7 @@ export function breakItem(/** @type {any} */ item) {
 
 export function openSmith() {
     if (game.getState('overlay_state') === 'smith-station') return;
+    game.holdFlow();
     game.setState('block_party_inventory', true);
     game.setState('previous_overlay_state', game.getState('overlay_state'));
     game.setState('overlay_state', 'smith-station');
@@ -269,7 +270,7 @@ export function openSmith() {
 
 export function closeSmith() {
     const previous = game.getState('previous_overlay_state');
-    game.nextScene();
+    game.resumeFlow();
     game.setState('overlay_state', previous);
     game.setState('previous_overlay_state', null);
     game.setState('block_party_inventory', false);

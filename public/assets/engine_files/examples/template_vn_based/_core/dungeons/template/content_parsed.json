@@ -8,6 +8,9 @@
       "image": "assets/engine_files/template_assets/bgs/rikomap_floor2.webp",
       "map_width": 1920,
       "map_height": 1080
+    },
+    "source": {
+      "hash": "qv4ohsk0e6"
     }
   },
   {
@@ -23,11 +26,17 @@
     "val": "riko: Hi, I'm Riko! This is your first scene.{actor: \"riko->left\"}",
     "params": {
       "if": true
-    }
+    },
+    "actions": [
+      "actor"
+    ]
   },
   {
     "id": "#main.start.1.1.2",
-    "val": "riko: Go back to the editor, change what I just said, Save, and press Continue.{attr: \"riko.mood = blush\"}"
+    "val": "riko: Go back to the editor, change what I just said, Save, and press Continue.{attr: \"riko.mood = blush\"}",
+    "actions": [
+      "attr"
+    ]
   },
   {
     "id": "~main.start.2.1",
@@ -38,7 +47,10 @@
   },
   {
     "id": "#main.start.2.1.1",
-    "val": "riko: It's small, but it's mine.{attr: \"riko.mood = normal\"}"
+    "val": "riko: It's small, but it's mine.{attr: \"riko.mood = normal\"}",
+    "actions": [
+      "attr"
+    ]
   },
   {
     "id": "~main.start.2.2",
@@ -58,6 +70,9 @@
   },
   {
     "id": "#main.encounter1~choice1.1.1.1",
-    "val": "The top note says: *Water the plants. Fix the lamp. Call Mom.*if{trust >= 1} Riko has added your name at the bottom.fi{}{sound: \"page_turn\"}"
+    "val": "The top note says: *Water the plants. Fix the lamp. Call Mom.*if{trust >= 1} Riko has added your name at the bottom.fi{}{sound: \"page_turn\"}",
+    "actions": [
+      "sound"
+    ]
   }
 ]

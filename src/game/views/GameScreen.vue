@@ -6,6 +6,7 @@ import { Game } from '../game';
 import Debug from './Debug.vue';
 import BackgroundAsset from './BackgroundAsset.vue';
 import EventsContainer from './events-container/EventsContainer.vue';
+import TravelMap from './TravelMap.vue';
 import UiContainer from './UiContainer.vue';
 import ActorList from './ui-container/ActorList.vue';
 import ProgressionContainer from './progression/ProgressionContainer.vue';
@@ -26,10 +27,20 @@ const game = Game.getInstance();
 
 // Mounted for the whole game session, unlike the debug panel, which can be hidden.
 let removeDevPlaytestKeys: (() => void) | null = null;
+// Capture phase, and marked handled: the game opens its menu on any Escape left unhandled.
+function cancelPickOnEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !game.isPickingActor()) return;
+  event.preventDefault();
+  game.cancelActorPick();
+}
 onMounted(() => {
   if (game.isDevMode()) removeDevPlaytestKeys = installDevPlaytestKeys();
+  window.addEventListener('keydown', cancelPickOnEscape, true);
 });
-onUnmounted(() => removeDevPlaytestKeys?.());
+onUnmounted(() => {
+  removeDevPlaytestKeys?.();
+  window.removeEventListener('keydown', cancelPickOnEscape, true);
+});
 
 
 onUpdated(() => {
@@ -137,6 +148,10 @@ const noGameStateLabel = computed(() => global.getString('game_screen.no_game_st
           </div>
         </div>
 
+        <Transition name="travel-map-fade">
+          <TravelMap v-if="game.dungeonSystem.travelMap.value" />
+        </Transition>
+
         <div class="popup-wrapper">
           <PopupContainer />
         </div>
@@ -174,6 +189,16 @@ const noGameStateLabel = computed(() => global.getString('game_screen.no_game_st
   display: flex;
   flex-direction: row;
   font-size: v-bind("global.userSettings.value.font_size + 'px'");
+}
+
+.travel-map-fade-enter-active,
+.travel-map-fade-leave-active {
+  transition: opacity 0.3s ease;
+}
+
+.travel-map-fade-enter-from,
+.travel-map-fade-leave-to {
+  opacity: 0;
 }
 
 .game-body-content {

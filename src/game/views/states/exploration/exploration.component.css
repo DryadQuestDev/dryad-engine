@@ -23,6 +23,12 @@
   pointer-events: none;
 }
 
+/* A scene background fully covers the map. Hidden (not v-if) so the map keeps its scroll and state;
+   hidden layers paint nothing, which frees their tile memory for the scene. */
+.game-map-container.map-covered {
+  visibility: hidden;
+}
+
 .map {
   position: relative;
 }
@@ -109,12 +115,6 @@
   transition: stroke 0.3s ease-in, filter 0.3s ease-in;
   filter: drop-shadow(1px 1px 2px #ff00e5) drop-shadow(0px 0px 2px #ff00e5)
     /*filter: none;*/
-}
-
-.poly_encounter.interactable.clue {
-  stroke: #ff6600;
-  /*filter: none;*/
-  filter: drop-shadow(1px 1px 2px #ff6600) drop-shadow(0px 0px 2px #ff6600);
 }
 
 .poly_encounter.interactable.active {
@@ -277,15 +277,6 @@
   /*-webkit-filter: drop-shadow(calc(2px * var(--scale-shadow)) 1px 0 green) drop-shadow(-1px -1px 0 green);*/
   /*filter:drop-shadow(2px 2px calc(3px * var(--scale-shadow)) green) drop-shadow(-1px -1px 0 green);*/
   filter: drop-shadow(2px 2px calc(3px * var(--scale-shadow)) #ff00e5) drop-shadow(-1px -1px 0 #ff00e5);
-}
-
-.interactable.clue {
-  cursor: pointer;
-  --scale-shadow: 1;
-  /*transition: filter 0.3s ease-in;*/
-  /*-webkit-filter: drop-shadow(calc(2px * var(--scale-shadow)) 1px 0 green) drop-shadow(-1px -1px 0 green);*/
-  /*filter:drop-shadow(2px 2px calc(3px * var(--scale-shadow)) green) drop-shadow(-1px -1px 0 green);*/
-  filter: drop-shadow(2px 2px calc(3px * var(--scale-shadow)) #ff6600) drop-shadow(-1px -1px 0 #ff6600);
 }
 
 .interactable:hover {
@@ -559,8 +550,9 @@ screen and (max-height: 650px) {
   fill-opacity: 1;
 }
 
+/* No will-change: with it Chrome keeps the picture drawn before a zoom step and stretches it, so marks,
+   images and labels go soft until something happens to redraw. Zoom moves in steps, one redraw each. */
 .map-wrapper-container {
-  will-change: transform;
   transform: scale(var(--map-zoom-factor));
   transform-origin: top left;
 }
@@ -590,6 +582,22 @@ screen and (max-height: 650px) {
     width: auto;
     height: 100%;
     max-width: 100%;
+  }
+}
+
+/* A travel dungeon's room fills the view like a scene backdrop does (cropped, never letterboxed), so
+   the people standing in the room stand on its floor at any window shape. */
+.screen-area.screen-area--cover {
+  width: auto;
+  height: 100%;
+  max-height: none;
+}
+
+@container (min-aspect-ratio: 16/9) {
+  .screen-area.screen-area--cover {
+    width: 100%;
+    height: auto;
+    max-width: none;
   }
 }
 

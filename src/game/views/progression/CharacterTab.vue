@@ -134,12 +134,17 @@ function tabTitle(title?: string): string {
   /* Vue green */
 }
 
+/* One row: a game that adds sub-tabs past the width scrolls the row instead of clipping it. */
 .tabs {
   display: flex;
   border-bottom: 1px solid #444;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 10px 20px;
   cursor: pointer;
   border: 1px solid transparent;
@@ -169,6 +174,23 @@ function tabTitle(title?: string): string {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* A phone plays in landscape: the frame and the tab row give their height back to the sub-tab. */
+@media (max-height: 500px) {
+  .character-sheet-content {
+    padding: 0.25rem 0.5rem;
+  }
+
+  .tab {
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    margin-right: 3px;
+  }
+
+  .tab-content {
+    padding: 8px;
+  }
 }
 
 /*

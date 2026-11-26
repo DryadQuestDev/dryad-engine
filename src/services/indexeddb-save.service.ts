@@ -50,6 +50,11 @@ export interface PlayFromMarker {
   start: string;
   /** One action object run before the target, e.g. `{property: "trust = 2"}`; empty for none. */
   actions: string;
+  /**
+   * Run the actions once the player stands in the target's room, so a plain flag name is a flag of the
+   * target's dungeon (a story point's setup). Without it they run first, in the dungeon the game starts in.
+   */
+  inPlace?: boolean;
 }
 
 export interface SaveDB extends DBSchema {

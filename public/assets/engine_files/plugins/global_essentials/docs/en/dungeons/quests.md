@@ -113,6 +113,19 @@ When you trigger `{quest: "rescue.main.complete"}`, the entire "Rescue the Villa
 
 ---
 
+## Quest Marks
+
+Wherever an encounter, a room event or a conversation leads to a quest log the player does not have yet, the engine marks it on the map and in front of the choice: **New quest** while the quest is not in the journal, **Quest** while it lacks that log. Nothing to write. To keep one log from lighting a mark (a secret ending, a spoiler):
+
+```
+$rescue.main.secret_ending{mark: false}
+The elder never learned who opened the gate.
+```
+
+See ->dungeons.marks.
+
+---
+
 ## Quest Flow Example
 
 Here's a complete workflow in a dungeon document:
@@ -187,6 +200,7 @@ The journal shows:
 |--------|-------------|---------|
 | `quest` | Add/advance a quest stage | `{quest: "rescue.main.started"}` |
 | `progress` | Mark goal/quest complete (template only) | `{progress: 1}` or `{progress: 2}` |
+| `mark` | `false`: this log never lights a quest mark (template only) | `{mark: false}` |
 
 ### Game Methods
 
@@ -200,3 +214,17 @@ const goal = game.getGoalTitle("dungeon_id", "quest_id", "goal_id");
 // Add a quest log entry programmatically
 game.addQuestLog("dungeon_id", "quest_id", "goal_id", "stage_id");
 ```
+
+---
+
+## Where a Quest Goes Next
+
+`game.findQuestStep('dungeon_id.quest_id')` returns the place of the quest's next step, the one its quest mark points to: the room, and what starts the step there.
+
+| `kind` | What starts it | How to take the player there |
+|---|---|---|
+| `event` | A room event | `game.travel(step.dungeonId + '.' + step.roomId)`: it fires on entry |
+| `encounter` | An encounter (`step.id` is `room.encounter`) | Travel, then `game.selectEncounter(step.id)` |
+| `character` | Someone to talk to (`step.id`) | Travel to her room, then `game.talkTo(step.id)` |
+
+It returns `null` when nothing the player can reach leads to a log of that quest that is not in the journal yet.

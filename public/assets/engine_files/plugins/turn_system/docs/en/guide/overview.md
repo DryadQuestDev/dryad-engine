@@ -79,10 +79,30 @@ You open your eyes in the grass.
 {state: "freeze_timer=false"}
 ```
 
+## Timelines
+
+By default everything shares one clock. Give a group of dungeons their own **timeline** when time there should run apart from the rest of the world: another realm, a dream, the past. Add the timeline as a row in the **Timelines** tab, then pick it in each dungeon's `timeline` trait. A dungeon without one is on `main`, a row the plugin ships with.
+
+The player's own clock, `turn`, still runs everywhere: statuses tick and bleed and `turn_advanced` fires wherever they are. Each timeline keeps a **world clock** besides, which moves only while the player is in it:
+
+- `{timestamp}` stamps, and `_turns_since` counts, the timeline of the **flag's dungeon**. `_turns_since(dungeon2.harvest)` counts dungeon2's time even when it is read from another timeline.
+- Collectables regrow on their dungeon's timeline.
+
+A row's `away_rate` sets how fast that timeline passes while the player is somewhere else: turns per turn they spend away. The default, 0, makes it wait for them, so they come back to the moment they left. To make home time move while the player is away, give your game a `main` row with its own rate.
+
+| `main` | `faerie` | What the player sees |
+|---|---|---|
+| 0 | 0 | Each world waits for the player |
+| 0 | 10 | Home waits; ten turns pass in the faerie realm for every turn at home |
+| 0.2 | 0 | Home moves slowly: one turn there per five in the faerie realm |
+| 1 | 1 | One shared time |
+
+Fractions carry over; timestamps and regrowth count whole turns. A save from before timelines needs nothing: `main` reads `turn` until the player first spends time in another timeline.
+
 ## Reading the clock
 
 - **State:** `game.getState('turn')` — the current turn number (saved with the game).
-- **Service:** `game.getService('turns')` — `getTurn()` and `advance(n)` for scripts. See ->reference.services.
+- **Service:** `game.getService('turns')` — `getTurn()` and `advance(n)`, and `getTimeline()` / `getTimelineTurn()` for timelines. See ->reference.services.
 - **Emitter:** `turn_advanced` — hook per-turn systems (regeneration, timers, resource generation). See ->reference.emitters.
 
 ## Battle statuses
@@ -91,4 +111,4 @@ Battle plugins (e.g. `rpg_battler`) manage their own in-battle durations and rem
 
 ## Collectable regrow
 
-Collectable encounters with a `regrow` value come back that many turns after being collected. The plugin drives this with a single line — `game.tickCollectables(turnsElapsed)` on `turn_advanced` — the countdown itself lives in the engine's dungeon data and is saved with the game. Without this plugin (or another time system calling `tickCollectables`), collectables are one-time.
+Collectable encounters with a `regrow` value come back that many turns after being collected, counted on their dungeon's timeline. Each advance calls `game.tickCollectables(turns, filter)` once per timeline whose clock crossed a whole turn; the countdown itself lives in the engine's dungeon data and is saved with the game. Without this plugin (or another time system calling `tickCollectables`), collectables are one-time.

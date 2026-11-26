@@ -2,7 +2,7 @@
  * Represents the definition for a single field within a schema.
  */
 export interface Schemable {
-  type: 'uid' | 'string' | 'number' | 'boolean' | 'textarea' | 'htmlarea' | 'chooseOne' | 'chooseMany' | 'string[]' | 'number[]' | 'file' | 'file[]' | 'schema' | 'schema[]' | 'color' | 'date' | 'range' | 'incorrect';
+  type: 'uid' | 'string' | 'number' | 'boolean' | 'textarea' | 'htmlarea' | 'chooseOne' | 'chooseMany' | 'string[]' | 'number[]' | 'file' | 'file[]' | 'schema' | 'schema[]' | 'color' | 'date' | 'range' | 'dungeonRoom' | 'dungeonRoom[]' | 'dungeonScene' | 'dungeonScene[]' | 'incorrect';
   label?: string;
   tooltip?: string;
   options?: any[];
@@ -25,6 +25,9 @@ export interface Schemable {
   show?: {
     [key: string]: any[] | '$falsy' | '$truthy';
   }
+  // A field of a dungeon's rooms or encounters that only means something in these dungeon types.
+  // The editor leaves it out of the form in a dungeon of another type; its value is kept.
+  dungeonTypes?: string[];
   objects?: Schema; // Optional: Holds the nested schema definition when type is 'schema'
   allowAndMode?: boolean; // Show AND/OR toggle for string[] fields (used in filter fields)
   externalFile?: string; // If set, this field's value is stored in a sibling file with this name instead of inside the JSON
@@ -80,10 +83,10 @@ type OptionalKeys<T extends Schema> = Exclude<keyof T, RequiredKeys<T>>;
 // Map schema types to base types without considering required/optional yet
 type MappedBaseType<T extends Schema> = {
   [K in keyof T]:
-  T[K]['type'] extends 'uid' | 'string' | 'file' | 'textarea' | 'htmlarea' | 'chooseOne' | 'color' | 'date' ? string :
+  T[K]['type'] extends 'uid' | 'string' | 'file' | 'textarea' | 'htmlarea' | 'chooseOne' | 'color' | 'date' | 'dungeonRoom' | 'dungeonScene' ? string :
   T[K]['type'] extends 'number' ? number :
   T[K]['type'] extends 'boolean' ? boolean :
-  T[K]['type'] extends 'string[]' | 'file[]' | 'chooseMany' ? string[] :
+  T[K]['type'] extends 'string[]' | 'file[]' | 'chooseMany' | 'dungeonRoom[]' | 'dungeonScene[]' ? string[] :
   T[K]['type'] extends 'number[]' ? number[] :
   T[K]['type'] extends 'range' ? { min?: number; max?: number } : // Handle 'range' type as object
   T[K]['type'] extends 'schema' ? SchemaToType<NonNullable<T[K]['objects']>> : // Handle 'schema' type

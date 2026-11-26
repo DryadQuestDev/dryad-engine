@@ -33,7 +33,7 @@ game.playScene('room1.intro', 'forest_dungeon');
 // Using anchors
 game.playScene('&my_anchor'); // Jump to anchor in current dungeon
 
-// Exit current scene
+// End the current event
 game.playScene(null);
 ```
 
@@ -64,13 +64,13 @@ Proceed to the next scene in the current dialogue.
 game.nextScene();
 ```
 
-### exitScene(skipEvents?)
+### exitEvent(skipEvents?)
 
-Exit the current scene.
+End the current event: the whole flow in the dialogue box, not just the paragraph on screen.
 
 ```js
-game.exitScene(); // Normal exit with events
-game.exitScene(true); // Skip exit events
+game.exitEvent(); // the room's events may play afterwards
+game.exitEvent(true); // the room's events don't play afterwards
 ```
 
 ### getDungeonId(dungeonId?)

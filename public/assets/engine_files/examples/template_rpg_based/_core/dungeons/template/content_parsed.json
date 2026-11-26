@@ -12,6 +12,9 @@
       "padding": 150,
       "map_width": 1675,
       "map_height": 3209
+    },
+    "source": {
+      "hash": "168klvn4dnb"
     }
   },
   {
@@ -32,7 +35,14 @@
   },
   {
     "id": "#1.encounter1~choice1.1.1.1",
-    "val": "The top note says: *Water the plants. Fix the lamp. Call Mom.*{sound: \"page_turn\", flag: \"notes_read = 1\"}"
+    "val": "The top note says: *Water the plants. Fix the lamp. Call Mom.*{sound: \"page_turn\", flag: \"notes_read = 1\"}",
+    "flags": [
+      "notes_read = 1"
+    ],
+    "actions": [
+      "sound",
+      "flag"
+    ]
   },
   {
     "id": "@2.description",

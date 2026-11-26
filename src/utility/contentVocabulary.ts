@@ -113,7 +113,7 @@ export type CallEntry = { help?: string; args?: ValueSpec[]; examples?: string[]
 export const AMBIENT_KINDS = ['fireflies', 'motes', 'embers'] as const;
 
 /** One-shot actor animations (`anim=` / {animate}). Everything else is a looping idle. */
-export const ONE_SHOT_ANIMS = ['lunge', 'recoil', 'hurt', 'hop', 'shake', 'shiver', 'nod', 'bounce', 'flash'];
+export const ONE_SHOT_ANIMS = ['lunge', 'recoil', 'hurt', 'hop', 'shake', 'shiver', 'nod', 'bounce', 'flash', 'tumble', 'flicker', 'stretch'];
 
 /** The named lists a `ref` can point at besides game data. */
 export const BUILTIN_LISTS: Record<string, readonly string[]> = {
@@ -136,7 +136,7 @@ export const CHOICE_KEYS: Record<string, VocabEntry> = {
   ifOr: { help: 'Show the choice while any clause holds.', value: 'condition' },
   active: { help: 'Show the choice, greyed out unless the condition holds.', value: 'condition' },
   activeOr: { help: 'Grey the choice out unless any clause holds.', value: 'condition' },
-  clue: { help: 'Highlight the choice until the player takes it.', value: 'boolean' },
+  mark: { help: 'Show this mark in front of the choice, and next to the character, the encounter or the place, while the choice is on offer. It replaces the quest mark the engine would put there. false = no mark at all.', value: { oneOf: [{ ref: 'marks' }, 'boolean'] } },
   no_visited: { help: 'Never mark the choice visited.', value: 'boolean' },
   ignore_replay: { help: 'Skip this menu in a gallery replay.', value: 'boolean' },
 };
@@ -150,6 +150,11 @@ export const DATA_KEYS: Record<string, VocabEntry> = {
 /** What a block header's `{…}` takes, per block kind. Header keys are data, never actions. */
 export const HEADER_KEYS: Record<'room' | 'encounter' | 'scene' | 'template', Record<string, VocabEntry>> = {
   room: {
+    if: { help: 'The room exists for the player only while the condition holds: it cannot be entered, and a travel map and room bar leave it out.', value: 'condition' },
+    ifOr: { help: 'The room exists for the player while any clause holds.', value: 'condition' },
+    active: { help: 'The room is shut unless the condition holds: it cannot be entered, and a travel map and room bar show it locked.', value: 'condition' },
+    activeOr: { help: 'The room is shut unless any clause holds.', value: 'condition' },
+    active_hint: { help: 'The notice shown when the player tries to enter the room while it is shut.', value: 'text' },
     __meta: DATA_KEYS.__meta,
   },
   encounter: {
@@ -165,15 +170,20 @@ export const HEADER_KEYS: Record<'room' | 'encounter' | 'scene' | 'template', Re
     ifOr: { help: 'Play the scene as a room event when any clause holds.', value: 'condition' },
     rooms: { help: 'The event also fires in these rooms.', value: { list: { ref: 'room' } } },
     repeat: { help: 'The event can fire again.', value: 'boolean' },
+    talk: { help: 'Make the scene a talk event of this character: a click on the character where they stand plays the first talk event whose `if` holds and that has not played yet (or has `repeat`), before their usual dialogue. The scene no longer plays on entering its room.', value: { ref: 'character_templates' } },
+    mark: { help: 'On a room event or a talk event: show this mark next to the room or the character while it is waiting to play, instead of the quest mark the engine would put there. false = no mark at all.', value: { oneOf: [{ ref: 'marks' }, 'boolean'] } },
     intro: { help: 'Play block 1 on the first visit, block 2 after.', value: 'boolean' },
     view: { help: 'List the scene in the gallery under this name.', value: 'text' },
     replay: { help: 'Actions that set the stage when the scene is replayed from the gallery.', value: 'any' },
+    story_point: { help: 'List the scene in the debug panel\'s Story Points tab under this name, to play it by itself in a playtest. "Group / Name" files it under a group.', value: 'text' },
+    story_setup: { help: 'Actions run on a new game before the scene plays from the Story Points tab: the flags, properties and character state the scene expects. A plain flag name is this dungeon\'s flag.', value: 'any' },
     __meta: DATA_KEYS.__meta,
   },
   template: {
     if: { help: 'Use this variant only while the condition holds.', value: 'condition' },
     ifOr: { help: 'Use this variant while any clause holds.', value: 'condition' },
     progress: { help: 'Quest log entry: 1 completes the goal, 2 the quest.', value: 'number' },
+    mark: { help: 'Quest log entry: false = never put a quest mark where the content leads to this log.', value: 'boolean' },
     __meta: DATA_KEYS.__meta,
   },
 };

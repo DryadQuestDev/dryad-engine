@@ -1,0 +1,315 @@
+{
+  "id": "fishing",
+  "name": "Fishing",
+  "description": "A fishing mini-game. A Fish choice opens a fishing spot: a screen over its background where the player taps near a fish's shadow to cast, taps when it bites, holds to reel and lets go when it thrashes. Every cast uses a bait. The first visit rolls the spot's pool once, and exactly those fish live there until they are landed. Ships a Fishing Rod and a Fishing Bait item for games to restyle. Each spot's water is drawn as an outline on its background in the Water Editor.",
+  "author": "Nekon",
+  "version": "1.0.0",
+  "order": 0,
+  "scripts": [
+    "main.mjs"
+  ],
+  "editor_popups": [
+    {
+      "id": "fishing-water-editor",
+      "name": "Water Editor",
+      "tabs": [
+        "spots"
+      ],
+      "script": "scripts/editor/WaterEditor.mjs",
+      "css": "scripts/editor/WaterEditor.css"
+    }
+  ],
+  "tabs": [
+    {
+      "id": "config",
+      "name": "Config",
+      "schema": {
+        "fish_min": {
+          "type": "number",
+          "defaultValue": 3,
+          "tooltip": "How many fish a spot holds at least, rolled the first time the player fishes it. A spot can set its own."
+        },
+        "fish_max": {
+          "type": "number",
+          "defaultValue": 5,
+          "tooltip": "How many fish a spot holds at most. Each spot rolls a number between the two, then a row of its pool for every fish."
+        },
+        "rod_required": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "The player needs a fishing rod to fish. It is never used up."
+        },
+        "rods": {
+          "type": "chooseMany",
+          "fromFile": "item_templates",
+          "tooltip": "Items that count as a fishing rod; carrying any one is enough. Empty = the plugin's own fishing_rod.",
+          "show": {
+            "rod_required": "$truthy"
+          }
+        },
+        "bait_required": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "Every cast uses up one bait, a miss included. With none left the player cannot fish."
+        },
+        "bait": {
+          "type": "chooseMany",
+          "fromFile": "item_templates",
+          "tooltip": "Items that count as bait. A cast uses the first one the party carries, in this order. Empty = the plugin's own fishing_bait.",
+          "show": {
+            "bait_required": "$truthy"
+          }
+        },
+        "coach_first_fish": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "Coach the player's first fish once per save: hints on each step, a longer hook window, and the fight holds at the first warning until the player lets go."
+        },
+        "rod_image": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "A picture of the rod for the fishing screen, in place of the plain drawn one. Draw it as one straight rod from its butt in the bottom-right corner to its tip in the top-left corner, transparent around it and trimmed tight, so the corners are where it starts and ends. The screen turns and scales it to fit, and the line runs from the tip."
+        },
+        "bobber_image": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "A picture of the bobber for the fishing screen, in place of the plain drawn one. Draw it upright and centred, transparent around it and trimmed tight. The screen centres it on the spot where it floats and sinks it on a bite; the CSS variable --fishing-bobber-image-height sets its size."
+        },
+        "sound_cast": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays as the line is cast."
+        },
+        "sound_splash": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when the bobber lands and when a hooked fish thrashes."
+        },
+        "sound_bite": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when a fish bites: the moment to tap."
+        },
+        "sound_reel": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays while the player holds to reel and stops on letting go, so a looping sound fits."
+        },
+        "sound_snap": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when the line snaps."
+        },
+        "sound_catch": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when a fish is landed."
+        }
+      }
+    },
+    {
+      "id": "spots",
+      "name": "Spots",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "The spot's id, used by the fish action: {fish: \"village_pier\"}. Every Fish choice naming it fishes the same fish, wherever it sits."
+        },
+        "name": {
+          "type": "string",
+          "tooltip": "A name for the editor and the debug panel."
+        },
+        "background": {
+          "type": "chooseOne",
+          "fromFile": "assets",
+          "tooltip": "The picture the fishing screen shows, and the one the water's outline is drawn on in the Water Editor. Empty = the room's default asset, which must then be the picture the outline was drawn for."
+        },
+        "water_area": {
+          "type": "number[]",
+          "tooltip": "The water's outline on the background: x1, y1, x2, y2… as fractions of the picture (0 to 1). Draw it in the Water Editor; fish swim and the line lands only inside it."
+        },
+        "pool": {
+          "type": "chooseOne",
+          "fromFile": "pool_entries",
+          "tooltip": "The pool entry (Pools → Pool Entries) that decides which fish live here. It is rolled once, the first time the player fishes the spot, in weight mode: the spot rolls how many fish it holds (fish_min to fish_max), and each fish picks one row by the row's weight, which adds its count of items matching its filters. So the rows' weights are how likely each kind of catch is: a rarity tier, junk, one named fish. Exactly the fish rolled swim here, all of them at once, until they are landed (one that snaps the line or runs off stays), and the ones left are the same fish on the next visit. The item's rarity sets its shadow's size and how hard it fights; an item with the fishing_junk trait comes up limp."
+        },
+        "fish_min": {
+          "type": "number",
+          "tooltip": "How many fish this spot holds at least. Empty = the Config tab's fish_min."
+        },
+        "fish_max": {
+          "type": "number",
+          "tooltip": "How many fish this spot holds at most. Empty = the Config tab's fish_max."
+        },
+        "bonus_pool": {
+          "type": "chooseOne",
+          "fromFile": "pool_entries",
+          "tooltip": "An optional second pool entry, rolled once in chance mode on top of the pool: every row rolls its own chance. For extras beyond the fish count, such as a catch the spot always gives (a row at chance 100 filtered to its id) or a lucky treasure."
+        }
+      }
+    }
+  ],
+  "data": {
+    "item_templates": [
+      {
+        "id": "fishing_rod",
+        "traits": {
+          "name": "Fishing Rod",
+          "description": "<p>Lets you fish at any fishing spot. It is never used up.</p>",
+          "image": "assets/engine_assets/plugins/fishing/rod.svg",
+          "max_stack": 1,
+          "rarity": "quest"
+        }
+      },
+      {
+        "id": "fishing_bait",
+        "traits": {
+          "name": "Fishing Bait",
+          "description": "<p>Goes on the hook. Every cast uses one, whether a fish takes it or not.</p>",
+          "image": "assets/engine_assets/plugins/fishing/bait.svg",
+          "max_stack": 99,
+          "rarity": "common"
+        }
+      }
+    ],
+    "item_traits": [
+      {
+        "id": "fishing_junk",
+        "type": "boolean",
+        "description": "Fishing junk: a boot, a bottle, weed on the hook. Caught like a fish from a spot's pool, it takes the bait at once and comes up limp, with no thrash to let go on and no line to snap. It never takes the coached first fish. Filter a spot's pool row on it to put junk in the water."
+      }
+    ],
+    "locale": [
+      {
+        "id": "fishing.need_rod",
+        "val": "You need a fishing rod."
+      },
+      {
+        "id": "fishing.need_bait",
+        "val": "You need bait."
+      },
+      {
+        "id": "fishing.out_of_bait",
+        "val": "You are out of bait."
+      },
+      {
+        "id": "fishing.fish_left",
+        "val": "Fish left here"
+      },
+      {
+        "id": "fishing.bait_left",
+        "val": "Bait"
+      },
+      {
+        "id": "fishing.cast",
+        "val": "Tap the water to cast"
+      },
+      {
+        "id": "fishing.wait",
+        "val": "Wait for a bite…"
+      },
+      {
+        "id": "fishing.coming",
+        "val": "Something is coming…"
+      },
+      {
+        "id": "fishing.nothing",
+        "val": "Nothing nearby. Tap to reel in and cast closer to a shadow."
+      },
+      {
+        "id": "fishing.now",
+        "val": "Now! Tap!"
+      },
+      {
+        "id": "fishing.reel",
+        "val": "Hold to reel"
+      },
+      {
+        "id": "fishing.cue_tap",
+        "val": "Tap!"
+      },
+      {
+        "id": "fishing.cue_hold",
+        "val": "Hold"
+      },
+      {
+        "id": "fishing.let_go",
+        "val": "Let go!"
+      },
+      {
+        "id": "fishing.running",
+        "val": "It is running! Reel!"
+      },
+      {
+        "id": "fishing.limp",
+        "val": "It is not fighting. Hold to reel it in."
+      },
+      {
+        "id": "fishing.spooked",
+        "val": "Too soon. It swam off."
+      },
+      {
+        "id": "fishing.stolen",
+        "val": "Too late. It stole the bait."
+      },
+      {
+        "id": "fishing.snap",
+        "val": "Snap! The line broke."
+      },
+      {
+        "id": "fishing.escape",
+        "val": "It ran off with the line."
+      },
+      {
+        "id": "fishing.new",
+        "val": "New!"
+      },
+      {
+        "id": "fishing.added",
+        "val": "Added to your bag."
+      },
+      {
+        "id": "fishing.stop",
+        "val": "Stop fishing"
+      },
+      {
+        "id": "fishing.done_spent",
+        "val": "This spot is fished out."
+      },
+      {
+        "id": "fishing.done_left",
+        "val": "The rest of the fish wait here for your next visit."
+      },
+      {
+        "id": "fishing.nothing_caught",
+        "val": "Nothing caught."
+      },
+      {
+        "id": "fishing.continue",
+        "val": "Continue"
+      },
+      {
+        "id": "fishing.close",
+        "val": "Done"
+      },
+      {
+        "id": "fishing.coach_cast",
+        "val": "Tap the water near the shadow"
+      },
+      {
+        "id": "fishing.coach_nibble",
+        "val": "It is only nibbling. Wait…"
+      },
+      {
+        "id": "fishing.coach_letgo",
+        "val": "Let go now! Hold again when it says Hold."
+      },
+      {
+        "id": "fishing.coach_far",
+        "val": "Too far. Tap to reel in, then cast closer to the shadow."
+      }
+    ]
+  }
+}

@@ -9,6 +9,7 @@ import {
 } from '../views/popups/popupStore';
 import RecordCard from '../views/popups/cards/RecordCard.vue';
 import StatusCard from '../views/popups/cards/StatusCard.vue';
+import SkillCard from '../views/popups/cards/SkillCard.vue';
 import ItemCard from '../views/progression/ItemCard.vue';
 
 /**
@@ -84,6 +85,21 @@ registerLoreKindCard('status', {
 registerLoreKindCard('item', {
     component: markRaw(ItemCard),
     mapProps: (id) => ({ item: Game.getInstance().createItem(id) }),
+    closable: true,
+});
+
+registerLoreKindCard('skill', {
+    component: markRaw(SkillCard),
+    mapProps: (id, ctx) => {
+        // `tree_id.slot_id` or `character_id.tree_id.slot_id`; without a character, the text's own
+        // character, then the selected one.
+        const parts = id.split('.');
+        const [owner, treeId = '', slotId = ''] = parts.length === 3 ? parts : [undefined, ...parts];
+        const character = ctx?.character as { id: string } | undefined;
+        const characterId = owner ?? character?.id ?? Game.getInstance().getState('selected_character');
+        // Read-only: a card opened from prose or the log must not buy or refund the skill.
+        return { treeId, slotId, characterId, readonly: true };
+    },
     closable: true,
 });
 

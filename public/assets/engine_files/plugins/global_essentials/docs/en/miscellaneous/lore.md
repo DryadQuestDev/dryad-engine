@@ -41,11 +41,24 @@ A tree organizes records into a tab. Each tree has:
 | `tab` | Badge label shown in the Encyclopedia sidebar |
 | `order` | Lower values appear first |
 | `hide_undiscovered_groups` | If true, a group stays out of the sidebar until one of its records is discovered, so a group named after a place or faction gives nothing away early |
+| `debug` | Writer notes. The tab and its records exist only in dev mode (see Debug Trees below) |
 | `groups[]` | Ordered list of groups (a group is a name + ordered list of record references) |
 
 Trees are authored in the editor under **Narrative > Encyclopedia Trees**. A record can appear in zero, one, or multiple trees – the data is reusable.
 
 Records that exist but aren't referenced by any tree work fine inline as tooltips; they just won't show up in the Encyclopedia.
+
+### Debug Trees
+
+A tree with `debug` checked holds writer notes rather than lore: clues and their payoffs, open questions, facts a writer must keep straight. It lets scenes reference those notes the same way they reference lore, and lets a playtester open them in the game.
+
+- **In dev mode** the tab is listed with every record open, and a link to one of its records renders dashed and amber, so it stands apart from real lore.
+- **For players** the tab is hidden, the records are never discovered, and a link renders only its label: `[[clue_ribbon>a plum ribbon]]` reads as "a plum ribbon". A link with no label renders nothing, so always give a debug link the words it sits on.
+- A debug record may link to ordinary records, and `[[!id]]` or `{lore}` on a debug record discovers nothing.
+
+```
+It's plum silk, tied in a bow around [[clue_ribbon>a lock of fair hair]].
+```
 
 ### Character Links
 
@@ -76,18 +89,21 @@ Drop a reference into any text that goes through the text transformation pipelin
 
 Ids may contain letters, digits, underscores, hyphens and dots – `[[my_record]]`, `[[my-record]]` and `[[item:potion.2]]` all resolve. A token whose id matches no record logs an error and falls back to rendering the label.
 
-### Items and Statuses
+### Items, Statuses and Skills
 
-The same `[[...]]` syntax also drives popovers for **items** and **character statuses**, using a kind prefix:
+The same `[[...]]` syntax also drives popovers for **items**, **character statuses** and **skills**, using a kind prefix:
 
 | Syntax | Behavior |
 |--------|----------|
 | `[[item:id]]` | Renders a link to an item template. Hovering opens the ItemCard popover (name, description, rarity color, stat block, price). The link text is tinted with the item's rarity color (common = grey, epic = purple, etc.). |
 | `[[status:id]]` | Renders a link to a character status. Hovering opens the StatusCard popover (name, description, stats granted, abilities granted). |
+| `[[skill:tree_id.slot_id]]` | Renders a link to a skill-tree slot, named by its skill. Hovering opens the skill's card (icon, description, level, stats granted) without the learn and refund buttons. The level shown is the selected character's. |
+| `[[skill:character_id.tree_id.slot_id]]` | Same, showing that character's level, the same path the `{skill}` action takes. |
 | `[[item:id>label]]` | Custom label form, same as records. |
 | `[[status:id>label]]` | Custom label form, same as records. |
+| `[[skill:tree_id.slot_id>label]]` | Custom label form, same as records. |
 
-Items and statuses are **always shown as clickable** – there's no discovery gate (the `!` prefix is silently ignored for these kinds). Unknown ids log an error and render as the label / raw id.
+Items, statuses and skills are **always shown as clickable** – there's no discovery gate (the `!` prefix is silently ignored for these kinds). Unknown ids log an error and render as the label / raw id.
 
 **Example:**
 
@@ -211,7 +227,8 @@ if (game.isCharacterInGallery('alice')) game.openGalleryForCharacter('alice');
 | Show a record tooltip in scene text | Write `[[id]]` |
 | Show an item card on hover | Write `[[item:id]]` (rarity-colored automatically) |
 | Show a status card on hover | Write `[[status:id]]` |
-| Show a tooltip with custom label | Write `[[id>the kingdom]]` (works with `item:` / `status:` too) |
+| Show a skill card on hover | Write `[[skill:tree_id.slot_id]]` |
+| Show a tooltip with custom label | Write `[[id>the kingdom]]` (works with `item:` / `status:` / `skill:` too) |
 | Discover a record on first scene read | Write `[[!id]]` (records only) |
 | Discover a record from an action | Use `{lore: "id"}` |
 | Check discovery in a script | `game.isRecordDiscovered(id)` |

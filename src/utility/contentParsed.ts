@@ -10,16 +10,46 @@ import { stripMeta } from './dungeonEditor/meta';
 export type ParsedSource = { hash: string };
 
 /**
- * cyrb53 over the dungeon's text and its config. The config counts as its compact JSON: the dev
+ * cyrb53 over the dungeon's text, its config and the room pictures its rooms.json names. The config counts as its compact JSON: the dev
  * server hands a .json file back re-serialized, the desktop app as written. Tools outside the engine
  * may recompute it to check a parsed file is fresh, so a change here is a format change for them too.
  */
-export function sourceHash(raw: string, configText: string): string {
+/**
+ * Raised whenever the parser writes something new into the parsed lines (a new kind of line, a new
+ * field), so every parsed file made by an older parser reads as stale and is regenerated once.
+ */
+export const PARSER_VERSION = 5;
+
+/** Width and height of a picture, in its own pixels. */
+export type PictureSize = { width: number; height: number };
+
+/**
+ * The room pictures a rooms.json names, each once, in a stable order. Their sizes are measured when
+ * the content is parsed, so they are part of what a parsed file was built from.
+ */
+export function roomPicturesOf(roomsText: string | null | undefined): string[] {
+  if (!roomsText) return [];
+  try {
+    const rooms = JSON.parse(roomsText);
+    if (!Array.isArray(rooms)) return [];
+    return [...new Set(rooms.map((room: any) => room?.image).filter((image: any): image is string => typeof image === 'string' && !!image))].sort();
+  } catch {
+    return [];
+  }
+}
+
+export function sourceHash(raw: string, configText: string, roomPictures: string[] = []): string {
   let config = configText;
   try {
     config = JSON.stringify(JSON.parse(configText));
   } catch { /* not JSON (or empty): hashed as it is */ }
-  const text = `${raw}\u0000${config}`;
+  // Appended only when there are room pictures, so a dungeon without any keeps the hash it had.
+  const pictures = roomPictures.length ? `\u0000pictures:${roomPictures.join('\n')}` : '';
+  return textHash(`${raw}\u0000${config}\u0000parser${PARSER_VERSION}${pictures}`);
+}
+
+/** A 53-bit hash of the text, in base 36 (11 characters at most). */
+export function textHash(text: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
@@ -33,7 +63,7 @@ export function sourceHash(raw: string, configText: string): string {
 }
 
 /**
- * A dungeon layer's content_parsed.json: a `_config_` entry carrying its config (with the map size
+ * A dungeon layer's content_parsed.json (its `_config_` also carries each room picture's size): a `_config_` entry carrying its config (with the map size
  * of a non-text dungeon) and source hash, then the parsed lines.
  */
 export function buildContentParsed(
@@ -41,10 +71,10 @@ export function buildContentParsed(
   config: Record<string, any>,
   mapSize: { width: number; height: number } | null,
   source: ParsedSource | null,
+  pictureSizes: Record<string, PictureSize> = {},
 ): Record<string, any>[] {
-  // `__meta` is editor-only authoring state. It must not reach the runtime: `^` is absent from
-  // parseText's brace-strip list, so an un-stripped room param becomes part of `room_id` and
-  // renames every id beneath it.
+  // `__meta` is editor-only authoring state and must not reach the runtime: a room header that
+  // carried only its `__meta` would otherwise become a `^room` line with params.
   const lines = parseText(stripMeta(stripHighlights(raw)));
   const params = JSON.parse(JSON.stringify(config));
   delete params.dungeon_content;
@@ -52,6 +82,9 @@ export function buildContentParsed(
     params.map_width = mapSize.width;
     params.map_height = mapSize.height;
   }
+  // Each room picture's size, so the game lays a room out at once instead of measuring the picture
+  // after it has loaded.
+  if (Object.keys(pictureSizes).length) params.picture_sizes = pictureSizes;
   lines.unshift({ id: '_config_', params, ...(source ? { source } : {}) });
   return lines;
 }

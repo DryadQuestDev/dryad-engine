@@ -13,6 +13,7 @@ import AccordionContent from 'primevue/accordioncontent';
 import { Global } from '../../../global/global';
 import DformPagination from './DformPagination.vue';
 import CustomPopupWrapper from './CustomPopupWrapper.vue';
+import { pendingEntityJump } from '../../editorJump';
 
 const editor = Editor.getInstance();
 const global = Global.getInstance();
@@ -445,28 +446,49 @@ watch(
         });
       });
     } else {
-      const itemIndex = props.items?.findIndex(item => item.uid === bookmarkId);
-
-      if (itemIndex !== undefined && itemIndex >= 0) {
-        const targetPage = Math.floor(itemIndex / itemsPerPage.value) + 1;
-
-        if (targetPage !== currentPage.value) {
-          currentPage.value = targetPage;
-        }
-
-        // Activate AFTER page change settles (currentPage watcher clears activeItemUids synchronously)
-        nextTick(() => {
-          activateItem(bookmarkId);
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              scrollToElement(bookmarkId);
-            });
-          });
-        });
-      }
+      goToItem(bookmarkId);
     }
   }
 );
+
+/** Turn to an item's page, build its form, and scroll it to the top. */
+function goToItem(uid: string) {
+  const itemIndex = props.items?.findIndex(item => item.uid === uid) ?? -1;
+  if (itemIndex < 0) return;
+  const targetPage = Math.floor(itemIndex / itemsPerPage.value) + 1;
+  if (targetPage !== currentPage.value) {
+    currentPage.value = targetPage;
+  }
+  // Activate AFTER page change settles (currentPage watcher clears activeItemUids synchronously)
+  nextTick(() => {
+    activateItem(uid);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        scrollToElement(uid);
+      });
+    });
+  });
+}
+
+// An id jump lands on the entry with exactly that id. The list arrives in steps (the whole file,
+// then the ID filter applied), and each step re-lands until it settles; after the tab's own
+// bookmark restore (flush 'post'), which would otherwise win.
+let entityJumpSettle: ReturnType<typeof setTimeout> | null = null;
+watch([pendingEntityJump, () => props.items], ([jump, items]) => {
+  if (!jump || jump.tabKey !== tabKey.value || !items?.length) return;
+  const item = items.find(entry => entry.id === jump.id);
+  if (!item?.uid) return;
+  pendingRestore = false;
+  isScrollingProgrammatically.value = true;
+  if (programmaticScrollTimer) clearTimeout(programmaticScrollTimer);
+  editor.activeBookmarkId.value = item.uid;
+  saveActiveBookmark(item.uid);
+  goToItem(item.uid);
+  if (entityJumpSettle) clearTimeout(entityJumpSettle);
+  entityJumpSettle = setTimeout(() => {
+    if (pendingEntityJump.value === jump) pendingEntityJump.value = null;
+  }, 600);
+}, { flush: 'post' });
 
 // Paginated items (slice the filtered items array)
 const paginatedItems = computed(() => {

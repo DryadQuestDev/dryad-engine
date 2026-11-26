@@ -12,11 +12,16 @@ Abilities are defined through the engine's ability system. The RPG Battler plugi
 | `ally` | Any allied character (excluding self). |
 | `self_and_ally` | Any allied character (including self). |
 | `all_allies` | All allied characters. Auto-executes. |
+| `adjacent_allies` | The living allies standing right beside the caster in its own line. Auto-executes. |
 | `enemy` | Any enemy character. |
 | `all_enemies` | All enemy characters. Auto-executes. |
 | `any` | Any character on either side. |
 
-When a target type requires manual selection (`enemy`, `ally`, `self_and_ally`, `any`), the UI enters targeting mode. The player clicks a valid target to execute the ability. Self-targeting and AoE abilities (`self`, `all_enemies`, `all_allies`) execute immediately without target selection.
+When a target type requires manual selection (`enemy`, `ally`, `self_and_ally`, `any`), the UI enters targeting mode. The player clicks a valid target to execute the ability. Self-targeting and AoE abilities (`self`, `all_enemies`, `all_allies`, `adjacent_allies`) execute immediately without target selection.
+
+### Supports and Side-Wide Effects
+
+A `battle_support` combatant is never a target and takes no damage or healing. An effect aimed at a whole side still reaches it with its **statuses**: the status part of `all_allies` / `all_enemies` abilities (including removals and cleanse) and the `*_allies` / `*_enemies` status scopes, buffs and debuffs alike. Statuses that only act on health skip it: damage-over-time (`dot_damage_type`), `regen` and `shield`. Supports still never count as allies for `damage_per_ally`.
 
 ### Taunt Enforcement
 
@@ -41,6 +46,7 @@ These fields control **when** an ability can be used:
 | `cd_group` | string | Shared cooldown group. When cast, all abilities with the same `cd_group` on this character also go on cooldown (using the cast ability's cooldown value). |
 | `unamplified` | boolean | When true, the ability scales from raw `power` only — both `power_bonus` and `power_amplifier` are ignored. |
 | `channel` | boolean | Marks the ability as a **channel** (see below). |
+| `trigger` | chooseOne | Makes the ability a **triggered** one (see below): `on_death` or `on_any_death`. |
 | `school` | chooseOne | Flavour/synergy tag (`fire`, `water`, `light`, ...) from `plugins_data/rpg_battler/schools`. Does **not** affect mitigation — reserved for future school-synergy systems. |
 | `projectile` | chooseOne | VFX definition from the **Projectiles** tab (`plugins_data/rpg_battler/projectiles`), which also sets how the caster moves (its `caster_animation`). **Leave empty for no VFX**: the caster lunges at an enemy and casts on itself or an ally. A `travel_image` flies caster→target, then the hit VFX plays; a definition with only a `hit_image` plays the VFX on the target. Area abilities play it on every target. Sizes, anchors, arcs, tints, presets and the caster's animation: see [Projectiles & VFX](projectiles.md). Reusable across abilities. |
 | `base_weight` | number | AI priority weight. Higher values make the AI prefer this ability. |
@@ -93,7 +99,7 @@ Status apply/remove come in four **scopes** — `_target` (the ability's target(
 
 | Field | Type | Description |
 |---|---|---|
-| `require_status_target` | chooseOne (`character_statuses`) | The effect only applies to targets that have ≥1 stack of this status; others are skipped. |
+| `require_status_target` | chooseOne (`character_statuses`) | The effect only applies to targets that have ≥1 stack of this status; others are skipped. When **every** effect of the ability carries it, a target without the status is not a valid target, and the ability is unusable until someone carries it. |
 | `require_status_target_consume` | boolean | When true, removes 1 stack of `require_status_target` from each target the effect applies to. Spent **after** the damage lands, so a payoff hit still benefits from the status it consumes; a dodged or vetoed hit leaves the status standing. (e.g. `require_status_target: combo` + consume = the old Combo behavior.) |
 | `cleanse` | boolean | Remove cleansable `meta.is_battle` statuses. Ally target: removes negative. Enemy target: removes positive. |
 | `splash` | number | Also hits up to N neighbors of the primary target in their party lineup. Works for both enemy and ally targets. |
@@ -130,6 +136,29 @@ The channel ends when the caster is **stunned** — the token is a `meta.is_chan
 A character can channel **one** ability at a time: casting a channel removes the caster's existing channel first.
 
 Author the per-turn payload as normal effects on the ability (damage, status applies, etc.) — they re-fire every turn. Combine with a self-applied `stagger` effect for a self-limiting channel (the caster eventually stuns themselves, ending it).
+
+## Triggered Abilities (`trigger`)
+
+Set `meta.trigger` to make an ability fire by itself instead of being cast. A triggered ability never shows in the battle ability panel, the AI never picks it, and it pays no cost. It still appears on the character sheet, and its card prints a "Triggers …" line.
+
+| Trigger | Fires |
+|---|---|
+| `on_death` | From the holder as it falls (a death rattle). |
+| `on_any_death` | From every **living** holder whenever anyone else falls, on either side. |
+
+The ability resolves through the normal pipeline with its holder as the caster, so every aspect works: damage, statuses, healing, summons, splash. Its `target` decides who it lands on. `all_enemies`, `all_allies`, `adjacent_allies` and `self` need no choice; a single-target type (`enemy`, `ally`, `self_and_ally`, `any`) takes a random living target from its pool. With nobody left to hit, the cast fizzles.
+
+A fallen caster is already off the field, so its `projectile` plays from the spot the body stood: a travel sprite flies from there to each target, and an impact-only definition blooms once on that spot and then on each target. A living caster (`on_any_death`) animates like any cast.
+
+Each cast is played out before the battle goes on, and before victory, defeat or the next wave is decided. A triggered cast that kills fires that victim's own triggers in turn.
+
+A character gets a triggered ability like any other: from its template's `abilities`, or from a status that grants it (`abilities` on the status). Granting it from a status keeps the passive on the sheet as a status whose card shows the ability. A defeat prevented by `death_defiance`, or a body that leaves by merging, triggers nothing.
+
+```
+Spore Burst
+  meta:    trigger: on_death, target: all_enemies, projectile: spore_cloud
+  effect:  status_apply_target: [poison], status_stacks_target: 30
+```
 
 ## Merging (`merge`)
 

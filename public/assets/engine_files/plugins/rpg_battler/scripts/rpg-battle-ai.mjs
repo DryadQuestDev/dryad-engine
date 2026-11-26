@@ -3,7 +3,8 @@
 import { currentRpgBattle, getBattleDisplayName, requiredSelfStatuses } from './rpg-battle-state.mjs';
 import {
   calculateRawDamage, applyDefenses, getStatusStacks, getStatusDefinitions,
-  getSide, getAliveEnemies, getAliveAllies, isCharAlive, abilityMergeStatus, canMergeInto,
+  getSide, getAliveEnemies, getAliveAllies, isCharAlive, abilityMergeStatus, canMergeInto, getNeighbors,
+  effectTargets, gatedOut, getAliveSide, isHealthOnlyStatus, isSupport,
 } from './rpg-battle-effects.mjs';
 import { getUsableAbilities, canUseAbility, sideFreeSlots } from './rpg-battle-flow.mjs';
 
@@ -113,6 +114,9 @@ export function getValidTargets(characterId, abilityId) {
     case 'all_allies':
       targets = getAliveAllies(characterId).slice(0, 1);
       break;
+    case 'adjacent_allies':
+      targets = getNeighbors(characterId, 2).slice(0, 1);
+      break;
     case 'any': {
       const enemies = getAliveEnemies(characterId);
       const allies = getAliveAllies(characterId);
@@ -133,6 +137,10 @@ export function getValidTargets(characterId, abilityId) {
   // Merge only goes into an ally that can take the caster in (same kind, room left).
   const mergeStatus = abilityMergeStatus(ability);
   if (mergeStatus) targets = targets.filter(id => canMergeInto(characterId, id, mergeStatus));
+
+  // A payoff whose every effect needs a status on its target (an execution on the sentenced) can
+  // only be aimed at a character that carries it.
+  targets = targets.filter(id => !gatedOut(characterId, ability, id));
 
   // Health threshold filtering
   const meta = ability.meta;
@@ -172,11 +180,7 @@ function scoreAbilityTarget(characterId, abilityId, targetId) {
     score += WEIGHTS.CHANNEL_REDUNDANT;
   }
 
-  // Resolve actual targets for scoring
-  let effectTargetIds;
-  if (targetType === 'all_enemies') effectTargetIds = getAliveEnemies(characterId);
-  else if (targetType === 'all_allies') effectTargetIds = getAliveAllies(characterId);
-  else effectTargetIds = [targetId];
+  const effectTargetIds = effectTargets(characterId, targetType, targetId);
 
   // Splash spills to neighbours, summed ability-level across effects. Value it as fractional extra
   // AoE so the AI still favours splash-heavy casts. Damage and status shares are scored together —
@@ -281,12 +285,15 @@ function scoreAbilityTarget(characterId, abilityId, targetId) {
     // apply (holder at/over cap) scores negative. See scoreStatusApply.
     const scoreApplyScope = (applyList, stacks, holders) => {
       if (!applyList?.length) return;
-      for (const sid of applyList) for (const hid of holders) score += scoreStatusApply(hid, sid, stacks);
+      for (const sid of applyList) for (const hid of holders) {
+        if (isSupport(hid) && isHealthOnlyStatus(sid, getStatusDefinitions().get(sid))) continue;
+        score += scoreStatusApply(hid, sid, stacks);
+      }
     };
     scoreApplyScope(aspects.status_apply_target, aspects.status_stacks_target || 1, scoreTargets);
     scoreApplyScope(aspects.status_apply_self, aspects.status_stacks_self || 1, [characterId]);
-    scoreApplyScope(aspects.status_apply_allies, aspects.status_stacks_allies || 1, getAliveAllies(characterId));
-    scoreApplyScope(aspects.status_apply_enemies, aspects.status_stacks_enemies || 1, getAliveEnemies(characterId));
+    scoreApplyScope(aspects.status_apply_allies, aspects.status_stacks_allies || 1, getAliveSide(characterId, 'allies'));
+    scoreApplyScope(aspects.status_apply_enemies, aspects.status_stacks_enemies || 1, getAliveSide(characterId, 'enemies'));
 
     // Stagger/stun ends or pushes toward ending a channel — prioritize it against a channelling opponent.
     const channelBreak = (applyList, holders) => {

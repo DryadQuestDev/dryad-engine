@@ -9,7 +9,6 @@ export const DungeonEncounterSchema = {
   collect_pool: { type: 'string', show: { type: ['collectable'] }, tooltip: 'Random gather spot: name of a gather table (e.g. "gather"). The item is drawn once at dungeon creation through the collectable_resolve emitter — the experience plugin answers "gather" with a tier-weighted roll filtered by the dungeon\'s environment trait — and stays locked for the save. Takes precedence over collect_item; leave the image empty to use the drawn item\'s icon.' },
   collect_quantity: { type: 'number', defaultValue: 1, show: { type: ['collectable'] }, tooltip: 'How many of the item one Collect grants.' },
   regrow: { type: 'number', show: { type: ['collectable'] }, tooltip: 'Turns until a collected encounter regrows. Consumed by the turn_system plugin (or any time plugin calling game.tickCollectables) — without one, collectables never regrow. 0/empty = one-time.' },
-  collect_clue: { type: 'boolean', show: { type: ['collectable'] }, tooltip: 'Highlight the encounter on the map (clue glow) until it has been collected.' },
   image: { type: 'file', fileType: 'image', tooltip: 'Image to display for this encounter on the map.' },
   polygon: { type: 'string', show: { type: ['encounter'] }, tooltip: 'Polygon selection embedded into the map that will be used instead of image.' },
   x: { type: 'number', tooltip: 'X coordinate of the encounter on the map.' },
@@ -17,6 +16,7 @@ export const DungeonEncounterSchema = {
   z: { type: 'number', defaultValue: 25, tooltip: "Z coordinate (layer depth) of the encounter. Should be greater than 3 to avoid being hidden under the map." },
   scale: { type: 'number', tooltip: 'Scale multiplier for the encounter image.' },
   rotation: { type: 'number', tooltip: 'Rotation angle in degrees for the encounter image.' },
+  css_class: { type: 'string', tooltip: 'CSS class(es) added to this encounter on the map, to style it and place its marks from the game\'s own CSS, e.g. `.char-token .encounter-marks { left: 50%; top: calc(100% - 40px); }` (left and top place the marks\' center, in the image\'s own pixels or %). Encounters whose images share a shape can share one class; the marks keep their size whatever the encounter\'s scale.' },
 } satisfies Schema;
 
 export type DungeonEncounterObject = SchemaToType<typeof DungeonEncounterSchema>;

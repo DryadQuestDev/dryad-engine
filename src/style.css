@@ -555,6 +555,20 @@ span.lore-link:focus-visible,
   filter: brightness(1.2);
 }
 
+/* Writer-note links: a record in a `debug` encyclopedia tree, rendered only in dev mode
+   (resolveLoreLinks). Dashed and amber so a playtester can tell a clue or open question
+   from real lore at a glance. */
+.lore-link.lore-link.debug-link {
+  text-decoration: underline dashed;
+  text-decoration-color: #ff9f43;
+  text-decoration-thickness: 0.12em;
+}
+
+.lore-link.lore-link.debug-link:hover,
+.lore-link.lore-link.debug-link:focus-visible {
+  text-decoration-color: #ffd166;
+}
+
 /* `[green]…[/green]` and the other named colour tags (utility/textTags.ts TEXT_COLORS): shades
    that read on the dark text panels. Overridable from game/plugin CSS. */
 .text-green {
@@ -893,13 +907,16 @@ span.lore-link:focus-visible,
 }
 
 /* The chest / scales / backpack before a {loot} / {trade} / {choose_item} choice's label: a mask
-   painted in the text colour, so it follows the choice's own state. The row carries
-   `.loot-choice` / `.trade-choice` / `.choose-item-choice`; hide `.loot-badge` / `.trade-badge` /
-   `.choose-item-badge` to drop the icon. The outer badge is unmasked, so its ::before/::after can
-   wrap the icon. */
+   painted in the text colour, so it follows the choice's own state. A {loot} into a crafting station
+   shows `.station-icon` instead: its recipe group's `icon` (set inline), else the hammer below.
+   The row carries `.loot-choice` / `.trade-choice` /
+   `.choose-item-choice` / `.station-choice`; hide `.loot-badge` / `.trade-badge` /
+   `.choose-item-badge` / `.station-badge` to drop the icon. The outer badge is unmasked, so its
+   ::before/::after can wrap the icon. */
 .loot-icon,
 .trade-icon,
-.choose-item-icon {
+.choose-item-icon,
+.station-icon {
   display: inline-block;
   width: 1em;
   height: 1em;
@@ -922,6 +939,11 @@ span.lore-link:focus-visible,
 .choose-item-icon {
   -webkit-mask-image: url('/assets/engine_assets/icons/choose_item.webp');
   mask-image: url('/assets/engine_assets/icons/choose_item.webp');
+}
+
+.station-icon {
+  -webkit-mask-image: url('/assets/engine_assets/icons/station.svg');
+  mask-image: url('/assets/engine_assets/icons/station.svg');
 }
 
 /* Space reserved on the left for the fixed .ui-container tray (cog / book /
@@ -1385,7 +1407,7 @@ span.lore-link:focus-visible,
   border-color: var(--glass-tint) !important;
   color: #fff !important;
 }
-/* ── Visual effects: Reduced (engine setting `visual_effects`, class set by Global) ──
+/* ── Graphics: Medium or Low (engine setting `visual_effects`, class set by Global) ──
    A blur or glow that changes every frame redraws whatever it covers every frame, which costs a slow
    machine its frame rate. Panels drop their backdrop blur and take a more opaque background so text stays
    readable; the text effects that animate a filter hold still. */

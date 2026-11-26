@@ -15,6 +15,7 @@ import { CharacterTemplateObject } from "../../schemas/characterTemplateSchema";
 
 export type CharacterInstanceObject = NonNullable<CharacterTemplateObject['instances']>[number];
 import { CharacterStatusObject } from "../../schemas/characterStatusSchema";
+import { StatusGroupObject } from "../../schemas/statusGroupSchema";
 import { CharacterSkinLayerObject } from "../../schemas/characterSkinLayerSchema";
 import { Status } from "../core/character/status";
 import { PARTY_INVENTORY_ID } from "./itemSystem";
@@ -97,6 +98,8 @@ export class CharacterSystem {
   public instancesMap: Map<string, { template: string; instance: CharacterInstanceObject }> = new Map();
   @Skip()
   public statusesMap!: Map<string, CharacterStatusObject>;
+  @Skip()
+  public statusGroupsMap!: Map<string, StatusGroupObject>;
 
   @Skip()
   public skillSlotsMap!: Map<string, SkillSlotObject>;

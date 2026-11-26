@@ -27,6 +27,13 @@ function line(id: string, params: Record<string, string | number> = {}): string 
 
 const dismissLabel = computed(() => line('dismiss'));
 
+// A party member with something to say can be talked to from their sheet.
+const canTalk = computed(() => !props.viewerMode && game.isCharacterInParty(props.character) && game.dungeonSystem.canTalkTo(props.character));
+const talkLabel = computed(() => line('character.talk'));
+function talk(): void {
+  if (game.canUseItems()) game.dungeonSystem.talkTo(props.character);
+}
+
 const hasStats = computed(() => {
   return props.character.statIds.size > 0;
 });
@@ -79,6 +86,10 @@ async function onDismiss() {
 <template>
   <div class="character-sheet-container">
     <!-- Top slot -->
+    <button v-if="canTalk" type="button" class="talk-button" :disabled="!game.canUseItems()" @click="talk">
+      <i class="pi pi-comments"></i>
+      <span>{{ talkLabel }}</span>
+    </button>
     <CustomComponentContainer slot="character-sheet-top" :context="{ character }" />
 
     <CharacterRename v-if="canRename" :character="character" />
@@ -135,6 +146,37 @@ async function onDismiss() {
   flex: 0 0 auto;
 }
 
+
+.talk-button {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #1e1e1ebd;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: #f0e6d2;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.talk-button:not(:disabled):hover {
+  background: #2a2a2add;
+  border-color: #f0c040;
+}
+
+.talk-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.talk-button i {
+  color: #f0c040;
+  font-size: 15px;
+}
 
 .dismiss-btn {
   background: transparent;

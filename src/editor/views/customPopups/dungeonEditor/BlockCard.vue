@@ -14,15 +14,24 @@ import { focusFieldAt, type RevealRequest } from './reveal';
 
 const sceneExistsForBlock = inject<(blockIndex: number, sceneId: string) => boolean>('sceneExistsForBlock');
 const playFrom = inject<(event: Event, blockIndex: number, rowIdx?: number, colIdx?: number, paragraph?: number) => void>('playFrom');
+const jumpToSceneForBlock = inject<(blockIndex: number, sceneId: string) => void>('jumpToSceneForBlock');
+
+/** The `encounter~choice` scene id a choice row opens, or null for any other row. */
+function choiceSceneId(rowIndex: number): string | null {
+  if (props.block.kind !== 'encounter') return null;
+  const row = props.block.rows[rowIndex];
+  if (!row || row.kind !== 'choice') return null;
+  return `${props.block.id || 'encounter'}~${row.name || 'choice'}`;
+}
 
 function sceneExistsForRow(rowIndex: number): boolean {
-  if (!sceneExistsForBlock) return false;
-  if (props.block.kind !== 'encounter') return false;
-  const row = props.block.rows[rowIndex];
-  if (!row || row.kind !== 'choice') return false;
-  const encId = (props.block as any).id || 'encounter';
-  const choiceId = (row as any).name || 'choice';
-  return sceneExistsForBlock(props.index, `${encId}~${choiceId}`);
+  const sceneId = choiceSceneId(rowIndex);
+  return !!sceneId && !!sceneExistsForBlock?.(props.index, sceneId);
+}
+
+function onJumpToSceneForChoice(rowIndex: number) {
+  const sceneId = choiceSceneId(rowIndex);
+  if (sceneId) jumpToSceneForBlock?.(props.index, sceneId);
 }
 import type { Block, Row, SceneBlock } from '../../../../utility/dungeonEditor/ast';
 import { isCommentLine } from '../../../../utility/dungeonEditor/comments';
@@ -176,12 +185,8 @@ const emit = defineEmits<{
 }>();
 
 function onInsertSceneForChoice(rowIndex: number) {
-  if (props.block.kind !== 'encounter') return;
-  const row = props.block.rows[rowIndex];
-  if (row.kind !== 'choice') return;
-  const encId = props.block.id || 'encounter';
-  const choiceId = row.name || 'choice';
-  emit('insert-scene', props.index, `${encId}~${choiceId}`);
+  const sceneId = choiceSceneId(rowIndex);
+  if (sceneId) emit('insert-scene', props.index, sceneId);
 }
 
 const kindLabel: Record<string, string> = {
@@ -453,7 +458,7 @@ function onScenePlay(event: Event, rowIdx: number, colIdx: number, paragraph: nu
           @move-up="moveRow(group.rowIndex, -1)" @move-down="moveRow(group.rowIndex, 1)"
           :scene-exists="sceneExistsForRow(group.rowIndex)"
           :params-severity="rowParamsSeverity.get(group.rowIndex) ?? null" :reveal="rowReveal(group.rowIndex)"
-          @insert-scene="onInsertSceneForChoice(group.rowIndex)"
+          @insert-scene="onInsertSceneForChoice(group.rowIndex)" @jump-scene="onJumpToSceneForChoice(group.rowIndex)"
           v-bind="{ 'data-row-kind': (block.rows[group.rowIndex] as Row).kind, 'data-row-uid': (block.rows[group.rowIndex] as any).__uid }" />
       </template>
 

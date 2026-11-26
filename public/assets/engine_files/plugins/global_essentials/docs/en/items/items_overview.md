@@ -149,7 +149,7 @@ A `traits.item_level` number renders as a level tag on the item card and on ever
 | maxWeight | Maximum total weight (0 = unlimited) |
 | recipes | Which crafting recipes are available here (auto-makes this a `craft` station — see ->items.apply) |
 | group_recipes | Recipe groups available here (the `recipe_groups` editor tab). Every recipe in the group is added on top of `recipes`, so one station can take a whole group plus a few extras |
-| interactive | Custom apply interaction (`craft`, `enchant`, …). Auto-set to `craft` when `recipes` or `group_recipes` bring in at least one recipe; set by hand only for non-crafting interactions |
+| interactive | Custom apply interaction (`enchant`, …). Leave it empty on crafting stations: they get a Craft button, or their recipe group's own button (`button_name` / `button_class`, e.g. Cook). Set it to override that on one station, or for a non-crafting interaction (see ->items.apply) |
 | items | Starting items in this inventory |
 | traits | Custom inventory data (definitions live in the `inventory_traits` editor tab; plugins can inject their own, e.g. the experience plugin's `dungeon` trait) |
 | auto_create | Instantiate this inventory at game start. An inventory opened via `loot:`/`trade:` must have a live instance – without one, opening throws "Inventory not found". Use it for GLOBAL inventories (shops, shared stashes). For dungeon chests prefer the experience plugin's `dungeon` inventory trait: the inventory is created on first entry of the bound dungeon (or any dungeon sharing its level group), so contents pick up the dungeon level and lock at entry (no save-scumming). Leave both OFF for battle-loot inventories: those are read as pure drop tables by the reward system (never instantiated) |
@@ -229,7 +229,8 @@ regardless of how it was applied (status action, consumable, or battle effect).
 
 An item with a `use_scene` trait gets a **Use** choice in the inventory. The trait's value is a
 scene reference (`dungeon_id.room_id.scene_id`, `room_id.scene_id`, a full `#id`, or an `&anchor`),
-and picking Use plays that scene with the item as the *active item*.
+and picking Use plays that scene with the item as the *active item*. The editor picks it as a
+dungeon, a room and a scene; for a full `#id` or an `&anchor`, press the pencil button and type it.
 
 The engine does nothing else: no cost, no gating, no consumption. The scene owns all of it, which is
 what makes one trait enough for every kind of usable item — a key, a letter, a single-use charm.

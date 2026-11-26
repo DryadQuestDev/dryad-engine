@@ -428,7 +428,17 @@ export type TextScope = {
 /** What a `{…}` params string is: a block header, a choice's params, or a `%` column's (never read). */
 export type ParamsKind = 'header' | 'choice' | 'ignored';
 
-type Ctx = { lint: LintContext; self: DungeonIndex; out: RefIssue[]; scope: TextScope; text: string };
+/**
+ * An id the editor can paint as a link: a scene value (`ref: 'scene'`), a `room`, a `quest_log`, a
+ * `|$template|` (`template`), or an entry of a data file (its ref; a speaker tag is a `character`).
+ */
+export type LinkPiece = Piece & { ref: string };
+
+type Ctx = {
+  lint: LintContext; self: DungeonIndex; out: RefIssue[]; scope: TextScope; text: string;
+  /** Collects every id the walk passes that could lead somewhere, resolvable or not. */
+  links?: LinkPiece[];
+};
 
 function report(c: Ctx, issue: RefIssue) {
   if (issue.ignoreKey && c.scope.ignore.has(issue.ignoreKey)) issue.ignored = true;
@@ -481,6 +491,7 @@ function checkSceneRef(c: Ctx, p: Piece) {
   const v = p.text;
   const start = p.start;
   if (!v || v === 'next' || v.startsWith('shift:') || v.includes('|')) return;
+  c.links?.push({ text: v, start, ref: 'scene' });
   if (v.startsWith('&')) {
     const parts = v.slice(1).split('.');
     if (parts.length > 2) {
@@ -564,6 +575,7 @@ function checkSceneRef(c: Ctx, p: Piece) {
 function checkRoom(c: Ctx, p: Piece, fatal: boolean) {
   const v = p.text;
   if (!v || v.includes('|')) return;
+  c.links?.push({ text: v, start: p.start, ref: 'room' });
   const dot = v.indexOf('.');
   const d = dot === -1 ? c.self : checkDungeonId(c, v.slice(0, dot), p.start);
   if (!d) return;
@@ -583,6 +595,7 @@ function checkQuestLog(c: Ctx, p: Piece) {
   let start = p.start;
   if (!v || v.includes('|')) return;
   if (v.startsWith('$')) { v = v.slice(1); start += 1; }
+  c.links?.push({ text: v, start, ref: 'quest_log' });
   const parts = v.split('.');
   if (parts.length !== 3 && parts.length !== 4) {
     report(c, { severity: 'warning', start, end: start + v.length, message: `'${v}' is not a quest log: write quest.goal.log or dungeon.quest.goal.log` });
@@ -666,6 +679,7 @@ function checkRef(c: Ctx, spec: RefSpec, p: Piece, severity?: RefIssue['severity
     if (dot !== -1) piece = { text: piece.text.slice(0, dot), start: piece.start };
   }
   const sev = severity ?? (spec.fatal ? 'error' : 'warning');
+  if (c.links && piece.text && !SPECIAL_REFS.has(spec.ref) && !(spec.ref in BUILTIN_LISTS)) c.links.push({ text: piece.text, start: piece.start, ref: spec.ref });
   switch (spec.ref) {
     case 'any': return null;
     case 'room': checkRoom(c, piece, !!spec.fatal); return null;
@@ -1021,18 +1035,22 @@ function checkFlagRead(c: Ctx, key: string, start: number) {
 const PLACEHOLDER_NAME = /^([a-zA-Z0-9_'’-]+)(?:\(([^)]*)\))?$/;
 
 function checkProse(c: Ctx, text: string) {
-  // `[[record]]`, `[[!record>Label]]`, `[[item:id]]`, `[[status:id]]` — resolveLoreLinks.
+  // `[[record]]`, `[[!record>Label]]`, `[[item:id]]`, `[[status:id]]` — resolveLoreLinks. `[[skill:tree.slot]]` is not checked.
   for (const m of text.matchAll(/\[\[(!?)(?:([a-z]+):)?([a-zA-Z0-9_.-]+)(?:(?:>|&gt;)([^\]]+?))?\]\]/g)) {
     const ref = m[2] === 'item' ? 'item_templates' : m[2] === 'status' ? 'character_statuses' : !m[2] || m[2] === 'record' ? 'records' : null;
     if (!ref) continue;
     const idStart = m.index! + 2 + m[1].length + (m[2] ? m[2].length + 1 : 0);
+    c.links?.push({ text: m[3], start: idStart, ref });
     checkId(c, ref, m[3], idStart);
   }
   // `|$template|`, `|$template~2|`, `|$dungeon.template|`
   for (const m of text.matchAll(/\|\$([\w.]+?)(?:~\d+)?\|/g)) {
-    if (c.scope.inTemplate && !m[1].includes('.')) continue;
     const id = m[1];
     const s = m.index! + 2;
+    // Inside a template a bare name resolves where the template is used, so it is not checked;
+    // as a link it opens this dungeon's template of that name, if there is one.
+    c.links?.push({ text: id, start: s, ref: 'template' });
+    if (c.scope.inTemplate && !id.includes('.')) continue;
     if (c.self.templates.has(id)) continue;
     const dot = id.indexOf('.');
     if (dot !== -1) {
@@ -1101,7 +1119,10 @@ function checkProse(c: Ctx, text: string) {
     else if (atParagraphStart) {
       atParagraphStart = false;
       const m = line.match(/^(\w+)(!?):\s/);
-      if (m && !/^\d+$/.test(m[1])) checkId(c, 'character', m[1], offset);
+      if (m && !/^\d+$/.test(m[1])) {
+        c.links?.push({ text: m[1], start: offset, ref: 'character' });
+        checkId(c, 'character', m[1], offset);
+      }
     }
     offset += line.length + 1;
   }
@@ -1118,9 +1139,11 @@ const CHOICE_ONLY = new Set(Object.keys(CHOICE_KEYS).filter((k) => k !== 'ignore
 function checkObject(c: Ctx, s: number, e: number, place: ObjectPlace) {
   const entries = scanObject(c.text, s, e);
   const vocab = c.lint.vocab;
-  // A `{wip: true}` choice can never fire, so its actions' values are not read yet (an exit
-  // into a dungeon still to be ported). Their names are still checked.
+  // A `{wip: true}` choice can never fire, so its actions' values are not checked yet (an exit
+  // into a dungeon still to be ported). Their names are still checked, and the editor's links
+  // still walk the values, reporting nothing: an id there that already resolves opens like any.
   const wip = place.kind !== 'header' && entries.some((x) => x.key === 'wip' && x.value === 'true');
+  const quiet: Ctx | null = wip && c.links ? { ...c, out: [] } : null;
   for (const entry of entries) {
     const { key } = entry;
     if (key === '__meta') continue;
@@ -1175,6 +1198,7 @@ function checkObject(c: Ctx, s: number, e: number, place: ObjectPlace) {
       continue;
     }
     if (action.value && !wip) checkEntry(c, key, action.value, entry);
+    else if (action.value && quiet) checkEntry(quiet, key, action.value, entry);
   }
 }
 
@@ -1211,14 +1235,17 @@ function checkActionText(c: Ctx, text: string) {
 /**
  * Check one editable text of a block. `params` names a `{…}` params string (block header, choice,
  * or a `%` column's, which the parser never reads); without it the text is content: comment lines
- * and `[code]` spans are skipped, and offsets stay in `text`.
+ * and `[code]` spans are skipped, and offsets stay in `text`. `links` collects every id that could
+ * lead somewhere: scene ids and `&anchors` (wherever a value is described as `scene`), rooms,
+ * templates, quest logs, speaker tags and the data-file ids in values and `[[lore]]` links.
  */
 export function checkRefsInText(
   text: string, params: ParamsKind | null, scope: TextScope, lint: LintContext, self: DungeonIndex,
+  links?: LinkPiece[],
 ): RefIssue[] {
   const out: RefIssue[] = [];
   if (params) {
-    const c: Ctx = { lint, self, out, scope, text };
+    const c: Ctx = { lint, self, out, scope, text, links };
     const [s, e] = findBraces(text)[0] ?? [-1, -1];
     if (s === -1) return out;
     if (params === 'ignored') {
@@ -1233,9 +1260,11 @@ export function checkRefsInText(
   }
   const { text: live, toOriginal } = stripCommentLinesMapped(text);
   const sanitized = stripCodeBlocks(live);
-  const c: Ctx = { lint, self, out, scope, text: sanitized };
+  const found: LinkPiece[] = [];
+  const c: Ctx = { lint, self, out, scope, text: sanitized, links: links && found };
   checkActionText(c, sanitized);
   if (scope.prose) checkProse(c, sanitized);
+  for (const p of found) links!.push({ ...p, start: toOriginal(p.start) });
   for (const issue of out) {
     const s = toOriginal(issue.start);
     const delta = s - issue.start;

@@ -2,6 +2,7 @@
 import { ref, onMounted, watch, computed, type ComputedRef, nextTick, onUnmounted } from 'vue';
 import { Game } from '../../../game';
 import CustomComponentContainer from '../../CustomComponentContainer.vue';
+import MarkIcon from '../../MarkIcon.vue';
 import { Global } from '../../../../global/global';
 import type { DungeonRoom } from '../../../core/dungeon/dungeonRoom';
 import { gsap } from 'gsap';
@@ -54,7 +55,7 @@ const DRAG_THRESHOLD = 5;
 const isActivelyDragging = ref(false);
 
 const handlePointerDown = (event: PointerEvent) => {
-  if (!game.dungeonSystem.gameMapContainer.value || dungeon.value?.dungeon_type === 'screen') return;
+  if (!game.dungeonSystem.gameMapContainer.value || dungeon.value?.isScreenLike) return;
   isDragging.value = true;
   isActivelyDragging.value = false;
   startX.value = event.pageX - game.dungeonSystem.gameMapContainer.value.offsetLeft;
@@ -64,7 +65,7 @@ const handlePointerDown = (event: PointerEvent) => {
 };
 
 const handlePointerMove = (event: PointerEvent) => {
-  if (!isDragging.value || !game.dungeonSystem.gameMapContainer.value || dungeon.value?.dungeon_type === 'screen') return;
+  if (!isDragging.value || !game.dungeonSystem.gameMapContainer.value || dungeon.value?.isScreenLike) return;
   const x = event.pageX - game.dungeonSystem.gameMapContainer.value.offsetLeft;
   const y = event.pageY - game.dungeonSystem.gameMapContainer.value.offsetTop;
   const dx = x - startX.value;
@@ -99,7 +100,7 @@ const handlePointerCancel = (event: PointerEvent) => {
 const handleMouseWheel = (event: WheelEvent) => {
   if (!game.dungeonSystem.gameMapContainer.value) return;
 
-  if (dungeon.value?.dungeon_type === 'screen') {
+  if (dungeon.value?.isScreenLike) {
     return;
   }
 
@@ -265,7 +266,7 @@ const onFogShadowMaskEnter = (el: Element, done: () => void) => {
 };
 
 
-let isScene = ref(dungeon.value?.dungeon_type == "screen");
+let isScene = ref(!!dungeon.value?.isScreenLike);
 
 // What the view draws: a screen dungeon's current room picture, else the dungeon's own image.
 const stage = computed(() => {
@@ -297,8 +298,8 @@ const onPictureLoad = (event: Event) => {
 };
 
 watch(dungeon, (newDungeon) => {
-  isScene.value = newDungeon?.dungeon_type === "screen";
-  if (newDungeon?.dungeon_type === "screen") {
+  isScene.value = !!newDungeon?.isScreenLike;
+  if (newDungeon?.isScreenLike) {
     // scroll to top left
     game.dungeonSystem.gameMapContainer.value?.scrollTo(0, 0);
   }
@@ -396,6 +397,30 @@ const isMapInteractive = computed(() => {
   return !game.dungeonSystem.currentSceneId.value && game.getState('overlay_state') === 'overlay-navigation';
 });
 
+// Marks: the encounter's own on the encounter, a neighbor's own (its events, its description's
+// choices) on its circle. The room the player stands in shows its own in the menu only.
+const encounterMarks = (encounter: DungeonEncounter) =>
+  isMapInteractive.value && dungeon.value ? game.dungeonSystem.getEncounterMarks(encounter, dungeon.value.id) : [];
+const roomOwnMarks = (room: DungeonRoom) =>
+  isMapInteractive.value && dungeon.value ? game.dungeonSystem.getRoomOwnMarks(`${dungeon.value.id}.${room.id}`) : [];
+
+// A polygon has no corner: its marks go on the vertex nearest the top-left of its box, which is
+// always on the outline (the box corner falls outside an L or a diagonal shape).
+const polygonAnchors = new Map<string, { x: number; y: number }>();
+const polygonAnchor = (polygon: string) => {
+  let anchor = polygonAnchors.get(polygon);
+  if (!anchor) {
+    const points = polygon.trim().split(/\s+/).map((pair) => pair.split(',').map(Number)).filter(([x, y]) => !Number.isNaN(x) && !Number.isNaN(y));
+    const left = Math.min(...points.map(([x]) => x));
+    const top = Math.min(...points.map(([, y]) => y));
+    const [x, y] = points.reduce((best, point) =>
+      (point[0] - left) ** 2 + (point[1] - top) ** 2 < (best[0] - left) ** 2 + (best[1] - top) ** 2 ? point : best, points[0] ?? [0, 0]);
+    anchor = { x, y };
+    polygonAnchors.set(polygon, anchor);
+  }
+  return anchor;
+};
+
 const noMapLabel = computed(() => global.getString('exploration.no_map'));
 
 </script>
@@ -413,14 +438,15 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
 
   <div :id="COMPONENT_ID" :ref="setMapContainer"
     class="game-map-container" :class="{
-      'pan-enabled': dungeon?.dungeon_type !== 'screen',
-      'assets-loading': !game.dungeonSystem.dungeonAssetsLoaded.value
+      'pan-enabled': !dungeon?.isScreenLike,
+      'assets-loading': !game.dungeonSystem.dungeonAssetsLoaded.value,
+      'map-covered': game.dungeonSystem.coveringBackdrops.value.size > 0
     }" v-if="dungeon && !isHideMap"
     @pointerdown="handlePointerDown" @pointermove="handlePointerMove" @pointerup="handlePointerUp"
     @pointercancel="handlePointerCancel" @wheel="handleMouseWheel" @click="handleMapClick"
     :style="{ cursor: isDragging ? 'grabbing' : 'default' }">
     <div id="main-wrapper" ref="mainWrapperRef"
-      :class="dungeon.dungeon_type === 'screen' ? 'screen-area' : 'map-wrapper-container'" :style="{
+      :class="[dungeon.isScreenLike ? 'screen-area' : 'map-wrapper-container', { 'screen-area--cover': dungeon.dungeon_type === 'travel' }]" :style="{
         '--map-zoom-factor': game.coreSystem.getState('map_zoom_factor')
       }">
       <div id="sub-wrapper" class="map-wrapper" :style="{
@@ -434,8 +460,9 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
 
         <div class="map">
 
-          <!-- keyed by picture: a screen dungeon's room change cross-fades the old picture out -->
-          <transition :name="isScene ? 'screen-picture' : 'none'">
+          <!-- keyed by picture: a screen dungeon's room change cross-fades the old picture out, unless it
+               happens out of sight (under a travel map), where it is a plain swap -->
+          <transition :name="isScene ? 'screen-picture' : 'none'" :css="!game.dungeonSystem.roomCut.value">
             <img v-if="stage.src" :key="stage.src" class="map-image" draggable="false" :src="stage.src"
               :style="{ transform: 'scale(' + (dungeon.image_scaling ?? 1) + ')', filter: gradeFilter }"
               @load="onPictureLoad" />
@@ -475,39 +502,49 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
               @leave="(el, done) => onImageLeave(el, done, encounter)" :css="false">
               <div v-if="encounter.isVisible && isOnStage(encounter)" class="encounter-spot" :id="encounter.id"
                 :style="{ left: encounter.x + 'px', top: encounter.y + 'px', zIndex: encounter.z }"
-                :class="{
+                :class="[encounter.cssClass, {
                   'interactable': isMapInteractive && encounter.isHere(game.dungeonSystem.currentRoom.value),
-                  'clue': isMapInteractive && encounter.isClue(),
                   'active': isMapInteractive && encounter === game.dungeonSystem.selectedEncounter.value
-                }" @click="interact(encounter)">
+                }]" @click="interact(encounter)">
                 <span class="encounter-spot-ring"></span>
+                <span v-if="encounterMarks(encounter).length" class="encounter-spot-marks">
+                  <MarkIcon v-for="hit in encounterMarks(encounter)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="22" />
+                </span>
                 <span v-if="encounter.title" class="encounter-spot-label"
                   v-script="{ html: game.logicSystem.resolveLabel(encounter.title), resolver: false }"></span>
               </div>
             </transition>
             <transition v-else-if="!encounter.polygon" @enter="(el, done) => onImageEnter(el, done, encounter)"
               @leave="(el, done) => onImageLeave(el, done, encounter)" :css="false">
-              <!-- Grade on the wrapper, not the img: the img's filter is where the interactable /
-                   clue drop-shadow glows land, and taking it over would kill them. -->
-              <div v-if="encounter.isVisible && isOnStage(encounter)" class="encounter-wrapper" :id="encounter.id" :style="{
+              <!-- The wrapper is the image's box: its marks are placed inside it by CSS (.encounter-marks,
+                   and the encounter's css_class), so they ride the image's scale in position but not in size.
+                   Grade on .encounter-art, not the wrapper (it would tint the marks) and not the img (its
+                   filter is where the interactable / active drop-shadow glows land). -->
+              <div v-if="encounter.isVisible && isOnStage(encounter)" class="encounter-wrapper" :class="encounter.cssClass" :id="encounter.id" :style="{
                 left: encounter.x + 'px',
                 top: encounter.y + 'px',
                 transform: 'scale(' + (encounter.scale ?? 1) + ')',
                 zIndex: encounter.z,
-                filter: gradeFilter
+                '--encounter-scale': encounter.scale || 1
               }">
-                <img :style="{
-                  '--scale-shadow': 1 / encounter.scale,
-                  filter: encounter.scaleShadow, // Assuming scaleShadow is a complete CSS filter string
-                  transform: 'rotate(' + (encounter.rotation ?? 0) + 'deg)'
-                }" :class="{
-                  'item_icon': encounter.usesItemIcon,
-                  'interactable': isMapInteractive && encounter.isHere(game.dungeonSystem.currentRoom.value) && !encounter.isProp(),
-                  'clue': isMapInteractive && encounter.isClue(),
-                  'active': isMapInteractive && encounter === game.dungeonSystem.selectedEncounter.value && !encounter.isProp()
-                }" draggable="false" class="map_image" :src="getEncounterImage(encounter)"
-                  @click="interact(encounter)"
-                  @animationend="InteractionAnimationDone($event as AnimationEvent, encounter)" />
+                <div class="encounter-art" :style="{ filter: gradeFilter }">
+                  <img :style="{
+                    '--scale-shadow': 1 / encounter.scale,
+                    filter: encounter.scaleShadow, // Assuming scaleShadow is a complete CSS filter string
+                    transform: 'rotate(' + (encounter.rotation ?? 0) + 'deg)'
+                  }" :class="{
+                    'item_icon': encounter.usesItemIcon,
+                    'interactable': isMapInteractive && encounter.isHere(game.dungeonSystem.currentRoom.value) && !encounter.isProp(),
+                    'active': isMapInteractive && encounter === game.dungeonSystem.selectedEncounter.value && !encounter.isProp()
+                  }" draggable="false" class="map_image" :src="getEncounterImage(encounter)"
+                    @click="interact(encounter)"
+                    @animationend="InteractionAnimationDone($event as AnimationEvent, encounter)" />
+                </div>
+                <transition name="mark-fade">
+                  <span v-if="encounterMarks(encounter).length" class="encounter-marks">
+                    <MarkIcon v-for="hit in encounterMarks(encounter)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="22" />
+                  </span>
+                </transition>
               </div>
             </transition>
             <transition v-else @enter="(el, done) => onPolygonEnter(el, done, encounter)"
@@ -518,10 +555,17 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
                 <polygon :id="encounter.id" class="poly_encounter " @click="interact(encounter)" fill="none"
                   stroke-width="1" :points="encounter.polygon" :class="{
                     'interactable': isMapInteractive && !encounter.isProp(),
-                    'clue': isMapInteractive && encounter.isClue(),
                     'active': isMapInteractive && encounter === game.dungeonSystem.selectedEncounter.value && !encounter.isProp()
                   }" @animationend="InteractionAnimationDone($event as AnimationEvent, encounter)" />
               </svg>
+            </transition>
+            <!-- A polygon's marks sit on its anchor vertex, in every room, though its outline shows only
+                 in the current one. (An image's marks live inside its wrapper, above.) -->
+            <transition v-if="encounter.type !== 'spot' && encounter.polygon" name="mark-fade">
+              <span v-if="encounter.isVisible && isOnStage(encounter) && encounterMarks(encounter).length" class="encounter-marks polygon-marks"
+                :style="{ left: polygonAnchor(encounter.polygon).x + 'px', top: polygonAnchor(encounter.polygon).y + 'px' }">
+                <MarkIcon v-for="hit in encounterMarks(encounter)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="22" />
+              </span>
             </transition>
           </template>
         </div>
@@ -614,7 +658,11 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
           <div
             v-if="isMapInteractive && room != game.dungeonSystem.currentRoom.value && room.isVisible() && game.dungeonSystem.showLocationCircles.value"
             :class="{ 'visited': room.isVisited() }" @click="clickRoom(room); $event.stopPropagation()"
-            :style="{ left: room.xCircleWithPadding + 'px', top: room.yCircleWithPadding + 'px' }" class="circle"></div>
+            :style="{ left: room.xCircleWithPadding + 'px', top: room.yCircleWithPadding + 'px' }" class="circle">
+            <span v-if="roomOwnMarks(room).length" class="room-marks">
+              <MarkIcon v-for="hit in roomOwnMarks(room)" :key="hit.id" :id="hit.id" :dim="hit.dim" :size="22" />
+            </span>
+          </div>
         </transition>
 
         <!--debug-->
@@ -635,7 +683,65 @@ const noMapLabel = computed(() => global.getString('exploration.no_map'));
 
 </template>
 
-<style scoped src="./exploration.component.css">
+<style scoped src="./exploration.component.css"></style>
+
+<style>
+/* An encounter's marks. Not scoped, so a game's CSS can move them: inside an image encounter the box is
+   the image, unscaled, and left/top place the marks' center in the image's own pixels or %. Default: the
+   image's top-left corner. A game moves them with the encounter's css_class, e.g. 40px up from the
+   bottom, centered: `.char-token .encounter-marks { left: 50%; top: calc(100% - 40px); }`. Position follows the
+   encounter's scale; size does not: the marks stay 22px in map space, like the room circles they sit
+   beside, and a screen dungeon's fit is undone too. A polygon's marks sit on its anchor vertex. */
+.encounter-marks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1500;
+  display: flex;
+  gap: 2px;
+  pointer-events: none;
+  translate: -50% -50%;
+  scale: calc(1 / var(--encounter-scale, 1));
+}
+
+.screen-area .encounter-marks {
+  scale: calc(1 / (var(--encounter-scale, 1) * var(--screen-content-scale, 1)));
+}
+
+/* The image's box, with no line gap under the img, so `bottom` measures from the image's bottom edge. */
+.encounter-art > img {
+  display: block;
+}
+</style>
+
+<style scoped>
+/* Room and spot marks: 22px in map space, never taking a click. */
+.room-marks,
+.encounter-spot-marks {
+  display: flex;
+  gap: 2px;
+  pointer-events: none;
+}
+
+/* Above the circle's ripple rings (its ::before and ::after): the ::after one comes after the marks
+   in tree order and would draw over them. */
+.room-marks {
+  position: absolute;
+  z-index: 1;
+  top: -11px;
+  left: -11px;
+}
+
+.mark-fade-enter-active,
+.mark-fade-leave-active {
+  transition: opacity 0.3s ease;
+}
+
+.mark-fade-enter-from,
+.mark-fade-leave-to {
+  opacity: 0;
+}
+
 /* Spot encounters: a ring and a title at a point of the picture. */
 .encounter-spot {
   position: absolute;

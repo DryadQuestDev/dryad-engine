@@ -103,7 +103,7 @@ export function readLive(target: DevTarget): DevValue | undefined {
   switch (target.kind) {
     case 'attr': return core.attributes[target.key] ?? null;
     case 'trait': return core.traits[target.key] ?? null;
-    case 'stat': return core.stats[target.key] ?? 0;
+    case 'stat': return core.stats[target.key] ?? null;
     case 'resource':
       try { return character.getResource(target.key); } catch { return undefined; }
     case 'status': return character.getStatus(target.key)?.currentStacks ?? 0;
@@ -158,6 +158,10 @@ function fragments(target: DevTarget, from: DevValue, to: DevValue): Fragment[] 
         } else if (kind === 'trait') {
           delete core.traits[key];
           delete character.coreWrites.traits[key];
+        } else if (kind === 'stat') {
+          delete core.stats[key];
+          delete character.coreWrites.stats[key];
+          delete character.coreWrites.statPins[key];
         }
         character.reevaluate();
       },

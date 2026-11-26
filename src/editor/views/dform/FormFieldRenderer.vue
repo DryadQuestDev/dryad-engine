@@ -22,6 +22,8 @@ import HtmlAreaInput from './HtmlAreaInput.vue';
 import RangeInput from './RangeInput.vue';
 import DateInput from './DateInput.vue';
 import StringArrayInput from './StringArrayInput.vue';
+import DungeonRefInput from './DungeonRefInput.vue';
+import DungeonRefListInput from './DungeonRefListInput.vue';
 import { preserveScroll } from './preserveScrollDirective';
 import { useGeneratedFields } from './useGeneratedFields';
 
@@ -337,7 +339,13 @@ const isIdDisabled = computed(() => {
   return props.fieldKey === 'id' && editor.disableId.value;
 });
 
-const isVisible = computed(() => isFieldShown(effectiveFieldSchema.value?.show, props.formData, props.parentCoreDataItem));
+const isVisible = computed(() => {
+  // a room or encounter field that belongs to other dungeon types than the open dungeon's
+  const types = effectiveFieldSchema.value?.dungeonTypes;
+  const dungeonType = editor.dungeonConfig.value?.dungeon_type;
+  if (types && dungeonType && !types.includes(dungeonType)) return false;
+  return isFieldShown(effectiveFieldSchema.value?.show, props.formData, props.parentCoreDataItem);
+});
 
 // --- Dynamic Filter Schema for build_filters logic ---
 // When pool field has logic: 'build_filters', generate dynamic schema for filters_include/filters_exclude
@@ -600,6 +608,17 @@ watchDebounced(internalValue, (newValue, oldValue) => {
       </div>
     </div>
 
+    <!-- Dungeon Room / Scene Reference (dungeon.room, dungeon.room.scene) -->
+    <div v-else-if="fieldType === 'dungeonRoom' || fieldType === 'dungeonScene'" class="field-container">
+      <div class="input-wrapper">
+        <DungeonRefInput v-model="internalValue" :kind="fieldType === 'dungeonRoom' ? 'room' : 'scene'" :label="label"
+          :tooltip="tooltip" :field-id="fieldId" />
+      </div>
+      <div class="core-data-display" v-if="parentCoreDataItem !== null">
+        <pre>{{ displayCoreValue(fieldCoreValue) }}</pre>
+      </div>
+    </div>
+
     <!-- Number Input -->
     <div v-else-if="fieldType === 'number'" class="field-container">
       <FloatLabel variant="on" class="p-float-label-variant-on input-wrapper">
@@ -712,6 +731,17 @@ watchDebounced(internalValue, (newValue, oldValue) => {
         </div>
         <label :for="fieldId">{{ label }}</label>
       </FloatLabel>
+      <div class="core-data-display" v-if="parentCoreDataItem !== null">
+        <pre>{{ displayCoreValue(fieldCoreValue) }}</pre>
+      </div>
+    </div>
+
+    <!-- Dungeon Room / Scene List (dungeon.room or dungeon.room.scene per entry) -->
+    <div v-else-if="fieldType === 'dungeonRoom[]' || fieldType === 'dungeonScene[]'" class="field-container string-array-field">
+      <div v-tooltip.left="tooltip" class="input-wrapper">
+        <DungeonRefListInput v-model="internalValue" :kind="fieldType === 'dungeonRoom[]' ? 'room' : 'scene'"
+          :label="label" :field-id="fieldId" />
+      </div>
       <div class="core-data-display" v-if="parentCoreDataItem !== null">
         <pre>{{ displayCoreValue(fieldCoreValue) }}</pre>
       </div>

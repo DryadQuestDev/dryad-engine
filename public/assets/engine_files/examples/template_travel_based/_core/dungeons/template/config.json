@@ -1,0 +1,16 @@
+{
+  "id": "template",
+  "dungeon_type": "travel",
+  "music": "music_track1",
+  "image": "assets/engine_files/template_assets/maps/riko_travel_map.webp",
+  "resident_slots": [
+    {
+      "uid": "35LBmQj8yGx4",
+      "slot": "middle"
+    },
+    {
+      "uid": "6btPuZr6T5cU",
+      "slot": "right"
+    }
+  ]
+}

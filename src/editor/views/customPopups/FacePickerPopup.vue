@@ -22,6 +22,7 @@ import Checkbox from 'primevue/checkbox';
 import ToggleSwitch from 'primevue/toggleswitch';
 import FileInput from '../dform/FileInput.vue';
 import SpineStatsPanel from './SpineStatsPanel.vue';
+import { DEFAULT_HIT_AREA, hitAreaLeft, readHitArea, type HitArea } from '../../../shared/utils/hitArea';
 
 /** One per-view entry of a `spine` or `static_art` array. */
 interface ViewArtEntry {
@@ -87,7 +88,7 @@ interface AttributeRow {
   previewed: boolean;
 }
 
-type ArtTab = 'layers' | 'attributes' | 'spine' | 'face' | 'offset';
+type ArtTab = 'layers' | 'attributes' | 'spine' | 'face' | 'offset' | 'hit';
 
 const props = defineProps<EditorCustomPopupProps>();
 const emit = defineEmits<{
@@ -190,6 +191,7 @@ const tabOptions: { label: string; value: ArtTab }[] = [
   { label: 'Spine', value: 'spine' },
   { label: 'Face', value: 'face' },
   { label: 'Offset', value: 'offset' },
+  { label: 'Hit Area', value: 'hit' },
 ];
 const activeTab = useStorage<ArtTab>('facepicker_activeTab', 'layers');
 // A stale or hand-edited stored value must not leave the panel empty.
@@ -543,6 +545,85 @@ function writeArtOffset() {
   entry.art_dx = localArtDx.value;
   entry.art_dy = localArtDy.value;
   entry.art_scale = localArtScale.value;
+}
+
+// ── Hit area: the part of the body that takes clicks, one box per view ──
+// In % of the body's square (the preview's height, centred), the frame the game's hit mask uses.
+// Always centred on the middle line: a top, a width and a height.
+const hitFrameRef = ref<HTMLElement | null>(null);
+const ownHitEntry = computed(() => findViewEntry(artLocal.value?.hit_areas, selectedView.value) || findViewEntry(artCore.value?.hit_areas, selectedView.value));
+/** What the view uses when it has no box of its own: the preview character's, then the default view's, then the engine's. */
+const inheritedHitArea = computed<{ area: HitArea; from: string }>(() => {
+  const host = readHitArea(findViewEntry(previewHost.value?.hit_areas, selectedView.value));
+  if (host) return { area: host, from: `${previewHost.value?.id}'s box for this view` };
+  if (!isDefaultView.value) {
+    const base = readHitArea(findViewEntry(artLocal.value?.hit_areas, DEFAULT_VIEW) || findViewEntry(artCore.value?.hit_areas, DEFAULT_VIEW) || findViewEntry(previewHost.value?.hit_areas, DEFAULT_VIEW));
+    if (base) return { area: base, from: 'the default view\'s box' };
+  }
+  return { area: { ...DEFAULT_HIT_AREA }, from: 'the standard box' };
+});
+const hitArea = computed<HitArea>(() => readHitArea(ownHitEntry.value) ?? inheritedHitArea.value.area);
+const hasOwnHitArea = computed(() => !!readHitArea(findViewEntry(artLocal.value?.hit_areas, selectedView.value)));
+const hitBoxStyle = computed(() => ({ left: hitAreaLeft(hitArea.value) + '%', top: hitArea.value.y + '%', width: hitArea.value.width + '%', height: hitArea.value.height + '%' }));
+
+const roundHit = (value: number) => Math.round(value * 10) / 10;
+
+/** Writes the view's box, making its entry on first change. Kept inside the square and at least 3% a side. */
+function writeHitArea(next: HitArea): void {
+  const width = Math.min(100, Math.max(3, next.width));
+  const height = Math.min(100, Math.max(3, next.height));
+  const area = { y: roundHit(Math.min(100 - height, Math.max(0, next.y))), width: roundHit(width), height: roundHit(height) };
+  let entry = findViewEntry(artLocal.value?.hit_areas, selectedView.value) as (ViewArtEntry & Partial<HitArea>) | null;
+  if (!entry) {
+    const root = writableArtRoot();
+    entry = { uid: editor.createUid(), view: selectedView.value === DEFAULT_VIEW ? '_default' : selectedView.value };
+    if (!Array.isArray(root.hit_areas)) root.hit_areas = [];
+    root.hit_areas.push(entry);
+  }
+  Object.assign(entry, area);
+  commit();
+}
+
+/** Drops the view's own box: it goes back to what it inherits. */
+function resetHitArea(): void {
+  const list = artLocal.value?.hit_areas;
+  if (!Array.isArray(list)) return;
+  const index = list.findIndex((entry: ViewArtEntry) => viewMatches(entry.view, selectedView.value));
+  if (index === -1) return;
+  list.splice(index, 1);
+  if (!list.length) delete writableArtRoot().hit_areas;
+  commit();
+}
+
+type HitDrag = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+/**
+ * Dragging the box slides it up or down: it stays on the middle line. Dragging a corner resizes it:
+ * sideways from both sides at once, and up or down from that corner's edge.
+ */
+function startHitDrag(event: MouseEvent, mode: HitDrag): void {
+  const frame = hitFrameRef.value?.getBoundingClientRect();
+  if (!frame || !frame.width) return;
+  event.preventDefault();
+  const start = { ...hitArea.value };
+  const onMove = (move: MouseEvent) => {
+    const dx = (move.clientX - event.clientX) / frame.width * 100;
+    const dy = (move.clientY - event.clientY) / frame.height * 100;
+    if (mode === 'move') {
+      writeHitArea({ ...start, y: start.y + dy });
+      return;
+    }
+    // the box is centred, so a corner pulled outward by dx widens it by twice that
+    const width = start.width + (mode === 'ne' || mode === 'se' ? 2 * dx : -2 * dx);
+    const top = mode === 'nw' || mode === 'ne' ? Math.max(0, Math.min(start.y + dy, start.y + start.height - 3)) : start.y;
+    const bottom = mode === 'sw' || mode === 'se' ? Math.min(100, start.y + start.height + dy) : start.y + start.height;
+    writeHitArea({ y: top, width, height: bottom - top });
+  };
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
 }
 
 // Load character skin layers
@@ -1600,6 +1681,27 @@ onBeforeUnmount(() => {
             edit it.</p>
         </section>
 
+        <!-- ── Hit Area ── -->
+        <section v-else-if="activeTab === 'hit'" class="tab-pane">
+          <div class="section-divider">
+            Hit area
+            <span class="hint" style="font-weight: normal; text-transform: none;">(view: <code>{{ selectedView }}</code>)</span>
+          </div>
+          <p class="hint small">The part of the body that takes clicks: talking to the character in a room,
+            targeting them in a battle. The box stays on the orange middle line: drag it up or down, drag a
+            corner to resize it.</p>
+          <p class="hint small" v-if="!hasOwnHitArea">This view has no box of its own. It uses {{ inheritedHitArea.from }}.</p>
+          <div v-for="field in (['y', 'width', 'height'] as const)" :key="field" class="control-group">
+            <div class="control-label-row">
+              <label>{{ { y: 'Top', width: 'Width', height: 'Height' }[field] }}: {{ hitArea[field].toFixed(1) }}%</label>
+            </div>
+            <Slider :modelValue="hitArea[field]" :min="field === 'width' || field === 'height' ? 3 : 0" :max="100" :step="0.5" class="control-slider"
+              @update:modelValue="(v) => writeHitArea({ ...hitArea, [field]: Array.isArray(v) ? v[0] : v })" />
+          </div>
+          <Button label="Use the inherited box" icon="pi pi-refresh" text size="small" class="self-start"
+            :disabled="!hasOwnHitArea" @click="resetHitArea" />
+        </section>
+
         <!-- ── Offset ── -->
         <section v-else class="tab-pane">
           <div class="section-divider">
@@ -1670,6 +1772,15 @@ onBeforeUnmount(() => {
           </template>
           <div class="sheet-boundary middle"></div>
         </template>
+
+        <!-- The body's square, and the view's hit box inside it. Over the doll, so the box takes the drags. -->
+        <div v-if="activeTab === 'hit' && (hasSpineForActiveView || hasStaticForActiveView)" ref="hitFrameRef" class="hit-frame">
+          <div class="hit-box" :class="{ inherited: !hasOwnHitArea }" :style="hitBoxStyle" @mousedown.stop="startHitDrag($event, 'move')">
+            <div class="rect-label">HIT</div>
+            <span v-for="corner in (['nw', 'ne', 'sw', 'se'] as const)" :key="corner" class="hit-handle" :class="corner"
+              @mousedown.stop="startHitDrag($event, corner)"></span>
+          </div>
+        </div>
 
         <!-- Spine layer. Visible when a spine exists for this view. Z-order/opacity flips
              with the toggle. art_dx/dy applied as CSS transform on .character-doll so the
@@ -2338,6 +2449,48 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: contain;
 }
+
+/* The body's square: as tall as the preview and centred on it, the frame the game's hit mask uses. */
+.hit-frame {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 50cqh);
+  width: 100cqh;
+  height: 100cqh;
+  z-index: 5;
+  pointer-events: none;
+  outline: 1px dashed rgba(255, 152, 0, 0.5);
+}
+
+.hit-box {
+  position: absolute;
+  border: 3px solid #ff9800;
+  background-color: rgba(255, 152, 0, 0.12);
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.hit-box.inherited {
+  border-style: dashed;
+}
+
+.hit-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: #ff9800;
+  border: 2px solid #fff;
+  border-radius: 50%;
+}
+
+.hit-handle.nw { left: -8px; top: -8px; cursor: nwse-resize; }
+.hit-handle.ne { right: -8px; top: -8px; cursor: nesw-resize; }
+.hit-handle.sw { left: -8px; bottom: -8px; cursor: nesw-resize; }
+.hit-handle.se { right: -8px; bottom: -8px; cursor: nwse-resize; }
 
 .face-selector-rect {
   position: absolute;

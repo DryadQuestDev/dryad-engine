@@ -99,7 +99,7 @@ watch(() => props.state.active.value, () => nextTick(() => {
         <div class="assist-card-kind">{{ state.hover.value.info.kind }}</div>
         <div v-for="(line, i) in state.hover.value.info.lines" :key="i" class="assist-card-line">{{ line }}</div>
         <pre v-if="state.hover.value.info.examples" class="assist-examples">{{ state.hover.value.info.examples.slice(0, 3).join('\n') }}</pre>
-        <div v-if="state.hover.value.info.jump" class="assist-card-hint">Ctrl+click to open</div>
+        <div v-if="state.hover.value.link" class="assist-card-hint">Click to open · Alt+click to edit</div>
       </div>
     </div>
   </Teleport>

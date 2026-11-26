@@ -103,6 +103,9 @@ export function applyStatusInstance(characterId, statusId, stacks, duration, sou
   if (!char) return null;
   const def = getStatusDefinitions().get(statusId);
   if (!def) return null;
+  // The one gate every ability, scope and scripted applyStatus passes through: a support never takes
+  // a health-only status (a game script's reaction converting oil into burn on it included).
+  if (isSupport(characterId) && isHealthOnlyStatus(statusId, def)) return null;
   const status = game.createStatus(statusId);
   if (!status) return null;
   // Third link of the icon chain (item → ability → status): a status that defines no art of its own
@@ -309,8 +312,47 @@ export function getAliveAllies(characterId) {
   const battle = currentRpgBattle.value;
   const side = getSide(characterId);
   const pool = side === 'player' ? battle.playerParty : battle.enemyParty;
-  // Also keeps supports out of ally-counting effects (damage_per_ally, ally-wide statuses).
+  // Also keeps supports out of ally-counting effects (damage_per_ally). Side-wide statuses use
+  // getAliveSide, which includes them.
   return pool.filter(id => isCharAlive(id) && !isSupport(id));
+}
+
+/**
+ * Everyone alive on one side, supports included. Only side-wide STATUSES use this: supports take
+ * no damage or healing, are never picked as a target and never count as a body, but an effect
+ * aimed at the whole side still reaches them with its buffs and debuffs.
+ * @param {string} characterId @param {'allies' | 'enemies'} which
+ * @returns {string[]}
+ */
+export function getAliveSide(characterId, which) {
+  const battle = currentRpgBattle.value;
+  const own = getSide(characterId) === 'player' ? battle.playerParty : battle.enemyParty;
+  const other = own === battle.playerParty ? battle.enemyParty : battle.playerParty;
+  return (which === 'allies' ? own : other).filter(id => isCharAlive(id));
+}
+
+/**
+ * A status that only acts on health: a damage-over-time tick (`meta.dot_damage_type`), regen or
+ * shield. A support never takes one, since it can neither be damaged nor healed — it would sit on
+ * the support as an icon that never does anything.
+ * @param {string} statusId @param {any} [def]
+ */
+export function isHealthOnlyStatus(statusId, def) {
+  return !!def?.meta?.dot_damage_type || statusId === 'regen' || statusId === 'shield';
+}
+
+/**
+ * Cleanse one target: strip every battle status of the polarity the caster's side wants gone
+ * (negative from an ally, positive from an enemy).
+ * @param {string} casterId @param {any} target @param {Map<string, any>} statusDefs
+ */
+function cleanseTarget(casterId, target, statusDefs) {
+  const removePolarity = (getSide(casterId) === getSide(target.id)) ? 'negative' : 'positive';
+  for (const status of [...target.getStatuses()]) {
+    if (!status.meta?.is_battle) continue;
+    const polarity = status.polarity || statusDefs.get(status.id)?.polarity;
+    if (polarity === removePolarity) target.removeStatus(status.id);
+  }
 }
 
 /** @param {string} characterId */
@@ -380,7 +422,7 @@ export function mergeTargets(casterId, statusId) {
  * scaling layered over base stats lands on the total exactly as it did on each part; its health
  * becomes the two bodies' remaining health added up; the caster's afflictions move across with it;
  * and it takes one stack of `statusId` (the merged look). The caster leaves the field at 0 health,
- * marked `mergedInto` so processDeaths retires it without a defeat.
+ * marked `mergedInto` so the death sweep retires it without a defeat.
  * @param {string} casterId @param {string} targetId @param {string} statusId @param {string} [iconSource]
  * @returns {RpgEffectResult[]} the merge result first, then what was applied — empty if it could not merge
  */
@@ -434,6 +476,103 @@ function mergeCombatant(casterId, targetId, statusId, iconSource) {
 
   results.unshift({ type: 'merge', targetId, mergedId: casterId, mergedName });
   return results;
+}
+
+// ── Neighbors ──
+
+/**
+ * The living combatants standing next to `targetId` in its OWN party. Counts exactly like
+ * `splash_count`: `count` is the TOTAL number of NEIGHBOURS to return, taking the left one first
+ * then the right, so 1 yields one and 2 yields both. Only immediate neighbours exist, so anything
+ * above 2 still returns at most 2. Pass `includeSelf` to get the target at the head of the list —
+ * `count` still counts neighbours only, so (2, true) is a three-in-a-row blast.
+ * Positions come from the full roster, so a target that just died still finds its neighbours; only
+ * living ids come back, and `includeSelf` is ignored for a dead target.
+ * @param {string} targetId @param {number} [count=1] @param {boolean} [includeSelf=false]
+ * @returns {string[]}
+ */
+export function getNeighbors(targetId, count = 1, includeSelf = false) {
+  const battle = currentRpgBattle.value;
+  if (!battle || !targetId) return [];
+  // Supports stand outside the line: they have no neighbors and are never one.
+  if (isSupport(targetId)) return [];
+  // Positions come from the FULL roster, not the living, so a combatant that just died still has
+  // a place in the line and can still spread something outward. Only living ids are returned, and
+  // the walk steps over corpses — so for a living target this matches splash's alive-only pool.
+  const roster = battle.playerParty.includes(targetId) ? battle.playerParty : battle.enemyParty;
+  const party = roster.filter(id => !isSupport(id));
+  const idx = party.indexOf(targetId);
+  if (idx === -1) return [];
+
+  const nextAlive = (/** @type {number} */ step) => {
+    for (let i = idx + step; i >= 0 && i < party.length; i += step) {
+      if (isCharAlive(party[i])) return party[i];
+    }
+    return null;
+  };
+
+  const out = [];
+  if (count > 0) {
+    const left = nextAlive(-1);
+    if (left) out.push(left);
+    if (out.length < count) {
+      const right = nextAlive(1);
+      if (right) out.push(right);
+    }
+  }
+  const neighbours = out.slice(0, count);
+  return includeSelf && isCharAlive(targetId) ? [targetId, ...neighbours] : neighbours;
+}
+
+// ── Status-gated payoffs ──
+
+/**
+ * The characters a cast aimed at `targetId` lands on.
+ * @param {string} casterId @param {string} targetType @param {string} targetId
+ * @returns {string[]}
+ */
+export function effectTargets(casterId, targetType, targetId) {
+  if (targetType === 'all_enemies') return getAliveEnemies(casterId);
+  if (targetType === 'all_allies') return getAliveAllies(casterId);
+  if (targetType === 'adjacent_allies') return getNeighbors(casterId, 2);
+  return [targetId];
+}
+
+/**
+ * True when every effect of the ability requires a status on its target (`require_status_target`),
+ * like an execution that only falls on a sentenced foe.
+ * @param {any} ability
+ */
+export function abilityFullyGated(ability) {
+  const effects = Object.values(ability?.effects || {});
+  return effects.length > 0 && effects.every(a => a.require_status_target);
+}
+
+/**
+ * True when a fully gated ability aimed at `targetId` would touch nobody: none of the characters it
+ * lands on carries a status one of its effects requires. Such a target is not a valid target.
+ * @param {string} casterId @param {any} ability @param {string} targetId
+ * @returns {boolean}
+ */
+export function gatedOut(casterId, ability, targetId) {
+  if (!abilityFullyGated(ability)) return false;
+  const holders = effectTargets(casterId, ability.meta?.target || 'enemy', targetId);
+  return !Object.values(ability.effects).some(a => holders.some(id => getStatusStacks(id, a.require_status_target) > 0));
+}
+
+/**
+ * True when a fully gated ability has no valid target anywhere right now.
+ * @param {string} casterId @param {any} ability
+ * @returns {boolean}
+ */
+export function gatedOutEverywhere(casterId, ability) {
+  if (!abilityFullyGated(ability)) return false;
+  const type = ability.meta?.target || 'enemy';
+  const pool = type === 'self' ? [casterId]
+    : type === 'enemy' || type === 'all_enemies' ? getAliveEnemies(casterId)
+      : type === 'any' ? [...getAliveEnemies(casterId), ...getAliveAllies(casterId)]
+        : getAliveAllies(casterId);
+  return pool.every(id => gatedOut(casterId, ability, id));
 }
 
 // ── Splash (neighbor expansion) ──
@@ -752,6 +891,7 @@ export function resolveTargets(casterId, targetType, selectedTargetId) {
     case 'self_and_ally': return selectedTargetId ? [selectedTargetId] : [casterId];
     case 'all_enemies': return getAliveEnemies(casterId);
     case 'all_allies': return getAliveAllies(casterId);
+    case 'adjacent_allies': return getNeighbors(casterId, 2);
     case 'any': return selectedTargetId ? [selectedTargetId] : [];
     default: return selectedTargetId ? [selectedTargetId] : [];
   }
@@ -798,11 +938,13 @@ function startChannel(casterId, abilityId, ability, power) {
  * @param {string} casterId
  * @param {string} abilityId
  * @param {string} [targetId]
- * @param {{ isBounce?: boolean, actionPower?: number, ability?: any }} [opts] `actionPower`/`ability` freeze
- *   a re-fired cast (channels): replay the snapshotted effects at the snapshotted power.
+ * @param {{ isBounce?: boolean, actionPower?: number, ability?: any, triggered?: boolean }} [opts] `actionPower`/`ability` freeze
+ *   a re-fired cast (channels): replay the snapshotted effects at the snapshotted power. `triggered`
+ *   marks a cast fired by a `meta.trigger` (a death rattle): it resolves in full, but it lands in the
+ *   middle of someone else's action, so it neither clears nor grants that action's free action.
  * @returns {RpgEffectResult[]}
  */
-export function resolveAbility(casterId, abilityId, targetId, { isBounce = false, actionPower, ability: abilityOverride } = {}) {
+export function resolveAbility(casterId, abilityId, targetId, { isBounce = false, actionPower, ability: abilityOverride, triggered = false } = {}) {
   const battle = currentRpgBattle.value;
   const caster = game.getCharacter(casterId);
   const ability = abilityOverride ?? caster.getAbility(abilityId);
@@ -816,7 +958,7 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
 
   // Reset on the primary cast only: bounces re-enter this function and must not clear a free action
   // the primary already granted.
-  if (!isBounce) _freeAction = false;
+  if (!isBounce && !triggered) _freeAction = false;
 
   // Cast-baked stat bonuses SUM across the ability's effects, like the splash values, and last only
   // for this resolution — bounces re-enter resolveAbility and so recompute their own.
@@ -896,7 +1038,7 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
     // Needs no target — an effect carrying nothing else still refunds the turn. Primary cast only:
     // bounces re-enter resolveAbility and would re-roll the chance per hop, silently turning an
     // authored 40% on a bounce-3 ability into an effective 87%.
-    if (aspects.free_action && !isBounce) _freeAction = true;
+    if (aspects.free_action && !isBounce && !triggered) _freeAction = true;
 
     // Summon: spawn a combatant from a character template onto the caster's side (once per effect,
     // not re-summoned on bounces). Independent of the ability's target; composes with other aspects.
@@ -1060,14 +1202,7 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
 
       // Cleanse — reads status.meta directly (so item-granted statuses participate too)
       if (applyEvent.cleanse) {
-        const casterSide = getSide(casterId);
-        const tSide = getSide(tId);
-        const removePolarity = (casterSide === tSide) ? 'negative' : 'positive';
-        for (const status of [...target.getStatuses()]) {
-          if (!status.meta?.is_battle) continue;
-          const polarity = status.polarity || statusDefs.get(status.id)?.polarity;
-          if (polarity === removePolarity) target.removeStatus(status.id);
-        }
+        cleanseTarget(casterId, target, statusDefs);
         allResults.push({ type: 'cleanse', targetId: tId });
       }
 
@@ -1127,26 +1262,30 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
       }
     }
 
-    // Side-scoped status apply/remove (self / allies / enemies). Each holder gets its own
-    // status-only apply event — mirrors the per-target loop but without damage/cleanse.
-    const applyScope = (holderIds, applyList, stacks, duration, removeList, removeStacks) => {
+    // Side-scoped status apply/remove (self / allies / enemies, and the supports an all-targets
+    // effect reaches). Each holder gets its own status-only apply event — mirrors the per-target
+    // loop but without damage or healing. A support holder skips the health-only statuses.
+    const applyScope = (holderIds, applyList, stacks, duration, removeList, removeStacks, { cleanse = false, require = null, consume = false } = {}) => {
       const apply = applyList ? [...applyList] : [];
       const remove = removeList ? [...removeList] : [];
-      if (!apply.length && !remove.length) return;
+      if (!apply.length && !remove.length && !cleanse) return;
       for (const holderId of holderIds) {
         if (!isCharAlive(holderId)) continue;
+        if (require && getStatusStacks(holderId, require) <= 0) continue;
+        const holderApply = isSupport(holderId) ? apply.filter(id => !isHealthOnlyStatus(id, statusDefs.get(id))) : [...apply];
+        if (!holderApply.length && !remove.length && !cleanse) continue;
         /** @type {RpgActionApplyEvent} */
         const event = {
           effectId,
           targetId: holderId,
           damage: 0, rawDamage: 0, damageType: 'physical', isCrit: false, isDodged: false,
           healing: 0,
-          statusApply: [...apply],
+          statusApply: holderApply,
           statusStacks: stacks ?? 1,
           statusDuration: duration,
           statusRemove: [...remove],
           statusRemoveStacks: removeStacks,
-          cleanse: false,
+          cleanse,
           cooldownChange: 0,
           chargesChange: 0,
         };
@@ -1169,6 +1308,14 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
           removeStatusStacks(holderId, statusId, toRemove);
           allResults.push({ type: 'status_remove', targetId: holderId, statusId, statusName: def?.name || statusId, stacks: toRemove });
         }
+        if (event.cleanse) {
+          const holder = game.getCharacter(holderId);
+          if (holder) {
+            cleanseTarget(casterId, holder, statusDefs);
+            allResults.push({ type: 'cleanse', targetId: holderId });
+          }
+        }
+        if (require && consume) removeStatusStacks(holderId, require, 1);
         for (let i = startIdx; i < allResults.length; i++) logEffect(battle, casterId, allResults[i]);
         game.trigger('battle_action_applied', caster, event);
         if (event.statusApply.includes('stagger')) checkStaggerThreshold(holderId);
@@ -1177,8 +1324,16 @@ export function resolveAbility(casterId, abilityId, targetId, { isBounce = false
 
     if (!isBounce) {
       applyScope([casterId], aspects.status_apply_self, aspects.status_stacks_self, aspects.status_duration_self, aspects.status_remove_self, aspects.status_remove_stacks_self);
-      applyScope(getAliveAllies(casterId), aspects.status_apply_allies, aspects.status_stacks_allies, aspects.status_duration_allies, aspects.status_remove_allies, aspects.status_remove_stacks_allies);
-      applyScope(getAliveEnemies(casterId), aspects.status_apply_enemies, aspects.status_stacks_enemies, aspects.status_duration_enemies, aspects.status_remove_enemies, aspects.status_remove_stacks_enemies);
+      applyScope(getAliveSide(casterId, 'allies'), aspects.status_apply_allies, aspects.status_stacks_allies, aspects.status_duration_allies, aspects.status_remove_allies, aspects.status_remove_stacks_allies);
+      applyScope(getAliveSide(casterId, 'enemies'), aspects.status_apply_enemies, aspects.status_stacks_enemies, aspects.status_duration_enemies, aspects.status_remove_enemies, aspects.status_remove_stacks_enemies);
+      // An all-targets effect skipped the side's supports in the per-target loop (no damage, no
+      // healing); its statuses, removals and cleanse still reach them.
+      if (targetType === 'all_allies' || targetType === 'all_enemies') {
+        const supports = getAliveSide(casterId, targetType === 'all_allies' ? 'allies' : 'enemies').filter(isSupport);
+        applyScope(supports, aspects.status_apply_target, aspects.status_stacks_target, aspects.status_duration_target,
+          aspects.status_remove_target, aspects.status_remove_stacks_target,
+          { cleanse: !!aspects.cleanse, require: aspects.require_status_target || null, consume: !!aspects.require_status_target_consume });
+      }
     }
   }
 

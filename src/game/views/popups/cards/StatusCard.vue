@@ -92,6 +92,20 @@ const shownDuration = computed((): number => duration.value > 0 ? Math.ceil(dura
 
 const rarity = computed((): string => statusLiveInstance.value?.rarity || '');
 
+// A status built at runtime (an item's equip status) has no template, so the live instance is read first.
+const groupId = computed((): string => statusLiveInstance.value?.groupId || statusDef.value?.group_id || '');
+
+const groupName = computed((): string => {
+    if (!groupId.value) return '';
+    return game.characterSystem.statusGroupsMap?.get(groupId.value)?.name || groupId.value;
+});
+
+// The tooltip is teleported to <body>, where the shared .p-tooltip z-index sits below the popup layer.
+const groupTip = computed(() => ({
+    value: global.getString('status_card.group_tip', { group: groupName.value }),
+    class: 'status-card-group-tip',
+}));
+
 const mergedStats = computed((): Record<string, number> => {
     const live = statusLiveInstance.value;
     const baseStats = (live?.stats ?? statusDef.value?.stats ?? {}) as Record<string, number>;
@@ -155,6 +169,9 @@ const displayData = computed(() => {
             </span>
         </div>
         <div class="popup-body">
+            <div v-if="groupName" v-tooltip.top="groupTip" class="status-card-group">
+                <i class="pi pi-clone"></i>{{ groupName }}
+            </div>
             <div v-if="description" v-script="{ html: description, context: descriptionContext }" class="popup-description"></div>
             <StatusObjectDisplay :data="displayData" :stacks="shownStacks" :character-id="characterId" />
         </div>
@@ -226,9 +243,31 @@ const displayData = computed(() => {
     font-size: 0.85em;
 }
 
+/* Same muted line as the item card's category line. */
+.status-card-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 4px;
+    font-size: 0.8em;
+    color: #999;
+    cursor: help;
+}
+
+.status-card-group .pi {
+    font-size: 0.9em;
+}
+
 /* .popup-close-overlay is absolute at top:4px right:6px and ~28px wide, and only rendered on a
    closable (pinned) popup — where the chip would otherwise sit underneath it. */
 .popup[data-closable] .popup-duration {
     margin-right: 26px;
+}
+</style>
+
+<style>
+/* Popups stack from z-index 10000. */
+.p-tooltip.status-card-group-tip {
+    z-index: 20000 !important;
 }
 </style>

@@ -99,19 +99,25 @@
 
 .action-icons {
     display: flex;
-    gap: 0px;
-    flex-wrap: nowrap;
+    gap: 6px;
+    flex-wrap: wrap;
     padding: 4px 0;
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
 }
 
-.action-icon-btn {
-    min-width: 2rem;
-    height: 2rem;
+/* Square tools that keep their size. `.dbookmarks button` makes every button full width, which
+   stretched these across the row into wide ovals on hover, so this has to outrank it. */
+.dbookmarks .action-icons .action-icon-btn {
+    flex: none;
+    width: 2.25rem;
+    min-width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
     transition: all 0.2s ease;
     font-weight: bold;
 }
+
 
 .action-icon-btn:not(.active-state) {
     color: var(--editor-text) !important;

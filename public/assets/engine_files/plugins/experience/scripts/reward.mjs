@@ -471,8 +471,11 @@ export function clearPending() {
     setPending(emptyReward());
 }
 
+/** Opens the popup and holds the flow: a {scene}/{enter} on the same click plays once it closes. */
 export function openRewardPopup() {
-    if (!game.isPopupOpen('reward_popup')) game.openPopup('reward_popup');
+    if (game.isPopupOpen('reward_popup')) return;
+    game.openPopup('reward_popup');
+    game.holdFlow();
 }
 
 // ── Loot grant — single point, on first-time defeat ──

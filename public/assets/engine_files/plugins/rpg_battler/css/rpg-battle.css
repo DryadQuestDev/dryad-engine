@@ -640,7 +640,7 @@
   animation: rpg-target-pulse-hostile 1.5s ease-in-out infinite;
 }
 
-/* Drop-shadow tracks the hit-mask polygon (60%-wide rect over the body), not
+/* Drop-shadow tracks the hit-mask polygon (the character's hit area over the body), not
    the canvas/img bbox. Hovering empty space outside the polygon no longer
    triggers the highlight. */
 .rpg-targetable-hostile:has(.character-slot-hit-mask polygon:hover) .character-doll-wrapper {
@@ -657,7 +657,7 @@
   filter: drop-shadow(0 0 20px rgba(234, 179, 8, 1)) drop-shadow(0 0 10px rgba(234, 179, 8, 0.8)) drop-shadow(0 0 4px rgba(234, 179, 8, 0.6));
 }
 
-/* Visual effects: Reduced (engine setting): the target glow holds still instead of pulsing. The hover
+/* Graphics at Medium or Low (engine setting `visual_effects`): the target glow holds still instead of pulsing. The hover
    rules above outrank these, so the hovered target still lights up gold. */
 body.reduced-effects .rpg-targetable-hostile .character-doll-wrapper {
   animation: none;
@@ -974,6 +974,11 @@ body.reduced-effects .rpg-targetable-friendly .character-doll-wrapper {
   font-weight: 700;
   font-size: 16px;
   color: rgba(255, 255, 255, 0.95);
+}
+
+/* A death rattle's caster is already gone. */
+.rpg-log-fallen .rpg-log-actor-header > :first-child {
+  filter: grayscale(1) brightness(0.7);
 }
 
 /* Action lines (abilities + effects) */

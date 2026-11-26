@@ -52,8 +52,7 @@ Right now, your game exists, but it doesn’t have a real **starting point** yet
 
 In the game settings you define:
 
-- `starting_dungeon_id` – which dungeon to start in.  
-- `starting_dungeon_room_id` – which room inside that dungeon is the first one.
+- `starting_room` – the room the game starts in: pick its dungeon, then the room. It is stored as `dungeon_id.room_id`.
 
 Let’s create a very simple starting dungeon now.
 
@@ -93,6 +92,7 @@ This gives you content for **two rooms**: one with ID `1` and one with ID `2`.
 1. Go to **Dungeons → Rooms** in the editor.  
 2. Create **two rooms** with IDs **`1`** and **`2`** (matching the content you just wrote).  
 3. Connect the rooms together so you can move between them.
+4. In **General → Manifest**, set **starting_room** to your dungeon and room **`1`**.
 
 @en/images/rooms.png
 

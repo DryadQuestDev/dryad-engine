@@ -5,7 +5,7 @@ import ItemCard from '../progression/ItemCard.vue';
 import { PARTY_INVENTORY_ID } from '../../systems/itemSystem';
 
 // Renders the item card the `item_view` action pointed at, under the dialogue text
-// (registered on the scene-content-bottom slot). Cleared automatically on event_end.
+// (registered on the scene-content-bottom slot). Cleared automatically on event_idle.
 const game = Game.getInstance();
 
 const item = computed(() => {

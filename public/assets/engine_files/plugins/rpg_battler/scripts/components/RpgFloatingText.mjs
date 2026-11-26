@@ -31,14 +31,14 @@ export const RpgFloatingText = defineComponent({
  * @param {RpgFloatingText} ft
  */
 function spawnFloat(ft) {
-  // Find the character's DOM element
-  const charEl = document.querySelector(`[data-rpg-char-id="${ft.characterId}"] .character-content`);
-  if (!charEl) {
+  // Rise from the character's body, or from a bare point when the body is already off the field.
+  const charEl = ft.pos ? null : document.querySelector(`[data-rpg-char-id="${ft.characterId}"] .character-content`);
+  if (!charEl && !ft.pos) {
     removeFloatingText(ft.id);
     return;
   }
 
-  const rect = charEl.getBoundingClientRect();
+  const rect = charEl ? charEl.getBoundingClientRect() : { left: ft.pos.x, top: ft.pos.y, width: 0, height: 0 };
   const sameCharCount = floatingTexts.value.filter(f => f.characterId === ft.characterId && processedIds.has(f.id) && f.id !== ft.id).length;
 
   // Create floating element

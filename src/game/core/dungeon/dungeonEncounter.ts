@@ -15,6 +15,8 @@ export class DungeonEncounter {
     public z: number = 25;
     public scale: number = 1;
     public rotation: number = 0;
+    /** CSS class(es) from the encounter's css_class field, set on its map element (places its marks too). */
+    public cssClass: string = "";
     public image: string = "";
     public polygon: string = "";
     /** A spot's title, from the content's @id{title: "…"} header. */
@@ -78,9 +80,6 @@ export class DungeonEncounter {
      */
     public regrowTurns?: number;
 
-    /** Give the synthesized Collect choice a clue glow until taken. */
-    public collectClue?: boolean;
-
     /**
      * This encounter has no authored sprite and falls back to the granted item's icon.
      * Icons are full-size item art, so the map view tags them with `.item_icon` to size
@@ -118,15 +117,6 @@ export class DungeonEncounter {
             maxY = Math.max(maxY, coords[i + 1]);
         }
         return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-    }
-
-    /**
-     * Does this encounter still hold a hint the player hasn't followed? Lights the
-     * encounter up on the map for as long as one of its visible `{clue: true}` choices
-     * is untaken.
-     */
-    public isClue(): boolean {
-        return this.choices.some(choice => choice.isClue() && choice.isChoiceVisible());
     }
 
     public isHere(currentActiveRoom: DungeonRoom | undefined): boolean {

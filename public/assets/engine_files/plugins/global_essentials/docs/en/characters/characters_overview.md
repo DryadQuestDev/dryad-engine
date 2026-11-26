@@ -226,6 +226,10 @@ While items and skills automatically create their own statuses, you can also def
 
 Status effects can carry a **meta** data bag – a set of custom fields you define yourself (in the `Status Meta` editor tab) and read from your own scripts. A burn status might carry `damage_per_turn` and `element`; a buff might carry `power_scaling`. The engine just stores and hands these values back to your game and plugin code, so the same status system flexibly powers whatever mechanics your game needs.
 
+### Status Groups
+
+Statuses that must never be active together share a **group**: define it in the `Status Groups` editor tab and pick it in each status's `group_id` field. Applying a status removes every other status of its group first, so a stronger tier replaces a weaker one (Minor Blessing → Major Blessing) and a new meal replaces the last one. The status card shows the group's name, and hovering it tells the player that only one of them can be active.
+
 ### Character Templates
 
 **What they are:** Complete character definitions - the blueprints.

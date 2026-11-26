@@ -5,7 +5,7 @@ const { computed, watch, nextTick, ref, reactive, defineComponent } = vue;
 const { CharacterFace } = components;
 
 import { currentRpgBattle, getBattleDisplayName } from '../rpg-battle-state.mjs';
-import { getStatusDefinitions, getSide, isSupport } from '../rpg-battle-effects.mjs';
+import { getStatusDefinitions, getSide, isSupport, isCharAlive } from '../rpg-battle-effects.mjs';
 
 // @ts-ignore
 export const RpgBattleLog = defineComponent({
@@ -20,6 +20,7 @@ export const RpgBattleLog = defineComponent({
     let currentTurn = null;
     let processedCount = 0;
     let lineIdCounter = 0;
+    let groupIdCounter = 0;
     const animatedLineIds = new Set();
 
     // `support` is a presentation flag only — `side` stays player/enemy so face clicks
@@ -89,9 +90,12 @@ export const RpgBattleLog = defineComponent({
 
       const actorId = entry.actorId || '_system';
 
-      // Find or create actor group
+      // Find or create actor group. Groups are newest first, so this finds the actor's latest one.
+      // A triggered cast (a death rattle, a reaction) opens a group of its own under its own
+      // header, and its results join it; the actor's next turn or ability opens a fresh one.
       let actorGroup = currentTurn.actors.find(a => a.actorId === actorId);
-      if (!actorGroup) {
+      const opensGroup = !!entry.trigger || (!!actorGroup?.trigger && (entry.type === 'char_turn_start' || !!entry.abilityId));
+      if (!actorGroup || opensGroup) {
         const side = actorId !== '_system' ? getSide(actorId) : 'enemy';
         const support = actorId !== '_system' && isSupport(actorId);
         const char = game.getCharacter(actorId);
@@ -103,6 +107,10 @@ export const RpgBattleLog = defineComponent({
           // header and no portrait.
           system: actorId === '_system',
           name: actorId === '_system' ? '' : getBattleDisplayName(actorId),
+          gid: groupIdCounter++,
+          trigger: entry.trigger || null,
+          // A death rattle's caster is already gone: its portrait shows it.
+          fallen: !!entry.trigger && actorId !== '_system' && !isCharAlive(actorId),
           side,
           support,
           lines: [],
@@ -176,8 +184,9 @@ export const RpgBattleLog = defineComponent({
       return game.getLine(lineId, params) + defeated;
     }
 
-    function getCharTurnText(name) {
-      return game.getLine('log_char_turn', { name });
+    // "X is acting!", or for a triggered cast the trigger's own header ("X falls!").
+    function getActorHeader(actor) {
+      return game.getLine(actor.trigger ? `log_trigger_${actor.trigger}` : 'log_char_turn', { name: actor.name });
     }
 
     function onFaceClick(charId, side) {
@@ -190,7 +199,7 @@ export const RpgBattleLog = defineComponent({
       game.setState('rpg_battle_log_minimized', !minimized.value);
     }
 
-    return { turns, logRef, sideColor, getCharTurnText, onFaceClick, minimized, toggleMinimize };
+    return { turns, logRef, sideColor, getActorHeader, onFaceClick, minimized, toggleMinimize };
   },
   template: /*html*/`
     <div ref="logRef" class="rpg-battle-log" :class="{ 'rpg-log-minimized': minimized }">
@@ -201,8 +210,8 @@ export const RpgBattleLog = defineComponent({
       <template v-if="!minimized" v-for="turn in turns" :key="'t' + turn.turn">
         <div class="rpg-log-turn-sep">{{ turn.text }}</div>
 
-        <div v-for="actor in turn.actors" :key="actor.actorId" class="rpg-log-actor"
-          :class="{ 'rpg-log-system': actor.system }">
+        <div v-for="actor in turn.actors" :key="actor.gid" class="rpg-log-actor"
+          :class="{ 'rpg-log-system': actor.system, 'rpg-log-fallen': actor.fallen }">
           <div v-if="!actor.system" class="rpg-log-actor-header">
             <CharacterFace v-if="actor.character"
               :character="actor.character" :size="40" :borderRadius="4"
@@ -210,7 +219,7 @@ export const RpgBattleLog = defineComponent({
               :static-face-force="true"
               style="cursor: pointer; pointer-events: auto"
               @click="onFaceClick(actor.actorId, actor.side)" />
-            <span class="rpg-log-actor-name" v-html="getCharTurnText(actor.name)"></span>
+            <span class="rpg-log-actor-name" v-html="getActorHeader(actor)"></span>
           </div>
 
           <div v-if="actor.lines.length" class="rpg-log-lines">

@@ -1,0 +1,1286 @@
+{
+  "id": "koikoi",
+  "name": "Koi-Koi",
+  "description": "Koi-Koi, the Japanese flower-card game, as a mini-game. A choice with {koikoi: \"rival\"} opens a match: each turn the player plays a card onto one of the same suit to take both, then flips one from the deck, building scoring sets; when a set lands they stop and score, or play on for more and risk the opponent scoring double first. The rules are fixed; a game supplies its deck (suits, cards and their pictures), its scoring sets and its opponents (and how each plays) in the plugin's tabs. Ships the traditional flower deck.",
+  "author": "Nekon",
+  "version": "1.0.0",
+  "order": 0,
+  "scripts": [
+    "main.mjs"
+  ],
+  "tabs": [
+    {
+      "id": "config",
+      "name": "Config",
+      "schema": {
+        "deck": {
+          "type": "chooseOne",
+          "fromFile": "plugins_data/koikoi/decks",
+          "defaultValue": "hanafuda",
+          "tooltip": "The deck every match uses, unless an opponent names her own. Empty = the plugin's flower cards (hanafuda)."
+        },
+        "hands_per_match": {
+          "type": "number",
+          "defaultValue": 12,
+          "min": 1,
+          "tooltip": "Hands in a match. Koi-Koi lets the players agree on the number; the standard game is 12, one per month."
+        },
+        "continue_rule": {
+          "type": "chooseOne",
+          "options": [
+            "every_new_set",
+            "once_per_hand"
+          ],
+          "defaultValue": "every_new_set",
+          "tooltip": "When a player may play on. every_new_set: each time their sets grow, they choose to stop or play on. once_per_hand: once per hand; the next time their sets grow they stop."
+        },
+        "double_at": {
+          "type": "number",
+          "defaultValue": 7,
+          "min": 0,
+          "tooltip": "A hand worth this much or more scores double when its player stops. 0 = never."
+        },
+        "double_after_continue": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "A player who stops after the other played on scores double, and the one who played on scores nothing."
+        },
+        "dealer_point": {
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "tooltip": "What the dealer scores when the cards run out and nobody stopped."
+        },
+        "dealt_wins": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "Dealt all four cards of a suit, or four pairs, a player wins the hand at once (the deck names both)."
+        },
+        "dealt_points": {
+          "type": "number",
+          "defaultValue": 6,
+          "min": 0,
+          "tooltip": "What a dealt win scores.",
+          "show": {
+            "dealt_wins": "$truthy"
+          }
+        },
+        "unlock_items": {
+          "type": "chooseMany",
+          "fromFile": "item_templates",
+          "tooltip": "The player needs one of these in the party bag to play: a deck of cards. Empty = nothing is needed."
+        },
+        "coach_first_match": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "Coach the player's first match once per save: a hint on every step, and what stop and play on mean the first time a set lands."
+        },
+        "background": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "The table under the cards. Empty = a plain felt green."
+        },
+        "sound_play": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when a card is played or flipped."
+        },
+        "sound_take": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when cards are taken."
+        },
+        "sound_set": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when the player's sets grow."
+        },
+        "sound_win": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when the player wins a hand."
+        },
+        "sound_lose": {
+          "type": "chooseOne",
+          "fromFile": "sounds",
+          "tooltip": "Plays when the opponent wins a hand."
+        }
+      }
+    },
+    {
+      "id": "decks",
+      "name": "Decks",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "The deck's id. Its cards and sets name it."
+        },
+        "name": {
+          "type": "string",
+          "tooltip": "A name for the editor and the debug panel."
+        },
+        "suits": {
+          "type": "schema[]",
+          "tooltip": "The suits, in order. A card takes another of its suit, so every suit needs exactly four cards; a deck needs at least ten suits (Koi-Koi has twelve).",
+          "objects": {
+            "id": {
+              "type": "string",
+              "required": true,
+              "tooltip": "The suit's id; its cards name it."
+            },
+            "name": {
+              "type": "string",
+              "tooltip": "The suit's name."
+            },
+            "symbol": {
+              "type": "string",
+              "tooltip": "Drawn big on its cards without a picture: an emoji or a short word."
+            },
+            "color": {
+              "type": "color",
+              "tooltip": "The suit's stripe on its cards."
+            }
+          }
+        },
+        "bright_name": {
+          "type": "string",
+          "tooltip": "What this deck calls its 20-point cards (the rules' bright rank). Empty = Bright."
+        },
+        "bright_symbol": {
+          "type": "string",
+          "tooltip": "The symbol on its 20-point cards without a picture."
+        },
+        "animal_name": {
+          "type": "string",
+          "tooltip": "What this deck calls its 10-point cards (the rules' animal rank). Empty = Animal."
+        },
+        "animal_symbol": {
+          "type": "string",
+          "tooltip": "The symbol on its 10-point cards without a picture."
+        },
+        "ribbon_name": {
+          "type": "string",
+          "tooltip": "What this deck calls its 5-point cards (the rules' ribbon rank). Empty = Ribbon."
+        },
+        "ribbon_symbol": {
+          "type": "string",
+          "tooltip": "The symbol on its 5-point cards without a picture."
+        },
+        "chaff_name": {
+          "type": "string",
+          "tooltip": "What this deck calls its 1-point cards (the rules' chaff rank). Empty = Chaff."
+        },
+        "chaff_symbol": {
+          "type": "string",
+          "tooltip": "The symbol on its 1-point cards without a picture."
+        },
+        "stop_label": {
+          "type": "string",
+          "tooltip": "The button that ends the hand and scores. Empty = Stop."
+        },
+        "continue_label": {
+          "type": "string",
+          "tooltip": "The button that plays on for more. Empty = Koi-Koi."
+        },
+        "sets_label": {
+          "type": "string",
+          "tooltip": "What the deck calls its scoring sets, over the progress tray. Empty = Sets."
+        },
+        "four_of_a_suit_name": {
+          "type": "string",
+          "tooltip": "The dealt win with all four cards of a suit. Empty = Teshi."
+        },
+        "four_pairs_name": {
+          "type": "string",
+          "tooltip": "The dealt win with four pairs. Empty = Kuttsuki."
+        },
+        "card_back": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "The back of its cards. Empty = a drawn pattern."
+        }
+      }
+    },
+    {
+      "id": "cards",
+      "name": "Cards",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "The card's id. Sets name it."
+        },
+        "deck": {
+          "type": "chooseOne",
+          "fromFile": "plugins_data/koikoi/decks",
+          "required": true,
+          "tooltip": "The deck the card belongs to."
+        },
+        "suit": {
+          "type": "string",
+          "required": true,
+          "tooltip": "One of its deck's suit ids."
+        },
+        "rank": {
+          "type": "chooseOne",
+          "options": [
+            "bright",
+            "animal",
+            "ribbon",
+            "chaff"
+          ],
+          "required": true,
+          "tooltip": "The card's rank, which sets its points: bright 20, animal 10, ribbon 5, chaff 1. The deck names the ranks."
+        },
+        "name": {
+          "type": "string",
+          "tooltip": "The card's name, shown when the player looks at it."
+        },
+        "image": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "The card's picture, in portrait. Empty = drawn with its suit, rank and symbol. A picture still gets its suit and rank in a corner."
+        },
+        "symbol": {
+          "type": "string",
+          "tooltip": "A small symbol on the card without a picture, for a card that matters (the moon, the sake cup)."
+        },
+        "tags": {
+          "type": "string[]",
+          "tooltip": "Words count sets can count or skip: rain on the card that weakens a set of brights, poetry on ribbons."
+        },
+        "also_rank": {
+          "type": "chooseOne",
+          "options": [
+            "bright",
+            "animal",
+            "ribbon",
+            "chaff"
+          ],
+          "tooltip": "The card also counts as a card of this rank, as the sake cup also counts as chaff."
+        }
+      }
+    },
+    {
+      "id": "sets",
+      "name": "Sets",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "The set's id. Other sets name it to replace it."
+        },
+        "deck": {
+          "type": "chooseOne",
+          "fromFile": "plugins_data/koikoi/decks",
+          "required": true,
+          "tooltip": "The deck the set belongs to."
+        },
+        "name": {
+          "type": "string",
+          "tooltip": "The set's name, shown when it is made."
+        },
+        "points": {
+          "type": "number",
+          "required": true,
+          "defaultValue": 5,
+          "tooltip": "What the set scores."
+        },
+        "kind": {
+          "type": "chooseOne",
+          "options": [
+            "count",
+            "all"
+          ],
+          "defaultValue": "count",
+          "required": true,
+          "tooltip": "count: at least a number of cards of a rank or tag. all: every card listed."
+        },
+        "rank": {
+          "type": "chooseOne",
+          "options": [
+            "bright",
+            "animal",
+            "ribbon",
+            "chaff"
+          ],
+          "tooltip": "The rank it counts.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "tag": {
+          "type": "string",
+          "tooltip": "Count cards with this tag in place of a rank.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "min": {
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "tooltip": "How many it needs.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "per_extra": {
+          "type": "number",
+          "tooltip": "Points for each card beyond min.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "exclude_tag": {
+          "type": "string",
+          "tooltip": "Cards with this tag do not count: Three Brights skips the rain card.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "require_tag": {
+          "type": "string",
+          "tooltip": "A card with this tag must be among the counted: Rainy Four Brights needs the rain card.",
+          "show": {
+            "kind": [
+              "count"
+            ]
+          }
+        },
+        "cards": {
+          "type": "chooseMany",
+          "fromFile": "plugins_data/koikoi/cards",
+          "tooltip": "The cards it needs, all of them.",
+          "show": {
+            "kind": [
+              "all"
+            ]
+          }
+        },
+        "replaces": {
+          "type": "chooseMany",
+          "fromFile": "plugins_data/koikoi/sets",
+          "tooltip": "Sets this one drops when both are made: Five Brights drops Four and Three Brights."
+        },
+        "in_tray": {
+          "type": "boolean",
+          "defaultValue": true,
+          "tooltip": "List it in the progress tray under the player's pile. Turn it off for a set that grows out of another, like Five Brights."
+        }
+      }
+    },
+    {
+      "id": "opponents",
+      "name": "Opponents",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "The opponent's id, used by the action: {koikoi: \"rival\"}."
+        },
+        "name": {
+          "type": "string",
+          "tooltip": "Her name at the table. Empty = the character's name."
+        },
+        "deck": {
+          "type": "chooseOne",
+          "fromFile": "plugins_data/koikoi/decks",
+          "tooltip": "The deck she plays. Empty = the Config tab's."
+        },
+        "character": {
+          "type": "chooseOne",
+          "fromFile": "character_templates",
+          "tooltip": "A character whose face shows at the table, and whose name she takes when hers is empty."
+        },
+        "image": {
+          "type": "file",
+          "fileType": "image",
+          "tooltip": "A picture at the table in place of the character's face."
+        },
+        "stop_at": {
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1,
+          "tooltip": "She stops once her sets are worth this much, and plays on below it. 1 = she stops at once; 10 = she gambles."
+        },
+        "prefers": {
+          "type": "string[]",
+          "tooltip": "Ranks (bright, animal, ribbon, chaff) or tags she chases."
+        },
+        "mistakes": {
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100,
+          "tooltip": "Percent of her plays made at random, so an easy opponent feels easy."
+        }
+      }
+    }
+  ],
+  "data": {
+    "plugins_data/koikoi/decks": [
+      {
+        "id": "hanafuda",
+        "name": "Flower cards",
+        "suits": [
+          {
+            "id": "pine",
+            "name": "Pine",
+            "symbol": "🌲",
+            "color": "#3f7d4e"
+          },
+          {
+            "id": "plum",
+            "name": "Plum Blossom",
+            "symbol": "🌼",
+            "color": "#c9567a"
+          },
+          {
+            "id": "cherry",
+            "name": "Cherry Blossom",
+            "symbol": "🌸",
+            "color": "#e99ab7"
+          },
+          {
+            "id": "wisteria",
+            "name": "Wisteria",
+            "symbol": "🍇",
+            "color": "#8a6bc9"
+          },
+          {
+            "id": "iris",
+            "name": "Iris",
+            "symbol": "⚜️",
+            "color": "#4f6fc2"
+          },
+          {
+            "id": "peony",
+            "name": "Peony",
+            "symbol": "🌺",
+            "color": "#d2465a"
+          },
+          {
+            "id": "clover",
+            "name": "Bush Clover",
+            "symbol": "🍀",
+            "color": "#7aa34a"
+          },
+          {
+            "id": "pampas",
+            "name": "Pampas Grass",
+            "symbol": "🌾",
+            "color": "#b9a25e"
+          },
+          {
+            "id": "chrysanthemum",
+            "name": "Chrysanthemum",
+            "symbol": "🏵️",
+            "color": "#e0a33a"
+          },
+          {
+            "id": "maple",
+            "name": "Maple",
+            "symbol": "🍁",
+            "color": "#cf5a2c"
+          },
+          {
+            "id": "willow",
+            "name": "Willow",
+            "symbol": "🌿",
+            "color": "#5e8f6d"
+          },
+          {
+            "id": "paulownia",
+            "name": "Paulownia",
+            "symbol": "🍃",
+            "color": "#7b6aa8"
+          }
+        ],
+        "bright_name": "Bright",
+        "bright_symbol": "✨",
+        "animal_name": "Animal",
+        "animal_symbol": "🐾",
+        "ribbon_name": "Ribbon",
+        "ribbon_symbol": "🎗️",
+        "chaff_name": "Chaff",
+        "chaff_symbol": "🍂",
+        "stop_label": "Stop",
+        "continue_label": "Koi-Koi",
+        "sets_label": "Sets",
+        "four_of_a_suit_name": "Teshi",
+        "four_pairs_name": "Kuttsuki"
+      }
+    ],
+    "plugins_data/koikoi/cards": [
+      {
+        "id": "pine_crane",
+        "deck": "hanafuda",
+        "suit": "pine",
+        "rank": "bright",
+        "name": "Crane and Sun",
+        "symbol": "☀️"
+      },
+      {
+        "id": "pine_ribbon",
+        "deck": "hanafuda",
+        "suit": "pine",
+        "rank": "ribbon",
+        "name": "Pine Poetry Ribbon",
+        "symbol": "📜",
+        "tags": [
+          "poetry"
+        ]
+      },
+      {
+        "id": "pine_chaff1",
+        "deck": "hanafuda",
+        "suit": "pine",
+        "rank": "chaff",
+        "name": "Pine Chaff"
+      },
+      {
+        "id": "pine_chaff2",
+        "deck": "hanafuda",
+        "suit": "pine",
+        "rank": "chaff",
+        "name": "Pine Chaff"
+      },
+      {
+        "id": "plum_warbler",
+        "deck": "hanafuda",
+        "suit": "plum",
+        "rank": "animal",
+        "name": "Bush Warbler",
+        "symbol": "🐦"
+      },
+      {
+        "id": "plum_ribbon",
+        "deck": "hanafuda",
+        "suit": "plum",
+        "rank": "ribbon",
+        "name": "Plum Blossom Poetry Ribbon",
+        "symbol": "📜",
+        "tags": [
+          "poetry"
+        ]
+      },
+      {
+        "id": "plum_chaff1",
+        "deck": "hanafuda",
+        "suit": "plum",
+        "rank": "chaff",
+        "name": "Plum Blossom Chaff"
+      },
+      {
+        "id": "plum_chaff2",
+        "deck": "hanafuda",
+        "suit": "plum",
+        "rank": "chaff",
+        "name": "Plum Blossom Chaff"
+      },
+      {
+        "id": "cherry_curtain",
+        "deck": "hanafuda",
+        "suit": "cherry",
+        "rank": "bright",
+        "name": "Curtain",
+        "symbol": "🎪"
+      },
+      {
+        "id": "cherry_ribbon",
+        "deck": "hanafuda",
+        "suit": "cherry",
+        "rank": "ribbon",
+        "name": "Cherry Blossom Poetry Ribbon",
+        "symbol": "📜",
+        "tags": [
+          "poetry"
+        ]
+      },
+      {
+        "id": "cherry_chaff1",
+        "deck": "hanafuda",
+        "suit": "cherry",
+        "rank": "chaff",
+        "name": "Cherry Blossom Chaff"
+      },
+      {
+        "id": "cherry_chaff2",
+        "deck": "hanafuda",
+        "suit": "cherry",
+        "rank": "chaff",
+        "name": "Cherry Blossom Chaff"
+      },
+      {
+        "id": "wisteria_cuckoo",
+        "deck": "hanafuda",
+        "suit": "wisteria",
+        "rank": "animal",
+        "name": "Cuckoo",
+        "symbol": "🐤"
+      },
+      {
+        "id": "wisteria_ribbon",
+        "deck": "hanafuda",
+        "suit": "wisteria",
+        "rank": "ribbon",
+        "name": "Wisteria Red Ribbon"
+      },
+      {
+        "id": "wisteria_chaff1",
+        "deck": "hanafuda",
+        "suit": "wisteria",
+        "rank": "chaff",
+        "name": "Wisteria Chaff"
+      },
+      {
+        "id": "wisteria_chaff2",
+        "deck": "hanafuda",
+        "suit": "wisteria",
+        "rank": "chaff",
+        "name": "Wisteria Chaff"
+      },
+      {
+        "id": "iris_bridge",
+        "deck": "hanafuda",
+        "suit": "iris",
+        "rank": "animal",
+        "name": "Eight-Plank Bridge",
+        "symbol": "🌉"
+      },
+      {
+        "id": "iris_ribbon",
+        "deck": "hanafuda",
+        "suit": "iris",
+        "rank": "ribbon",
+        "name": "Iris Red Ribbon"
+      },
+      {
+        "id": "iris_chaff1",
+        "deck": "hanafuda",
+        "suit": "iris",
+        "rank": "chaff",
+        "name": "Iris Chaff"
+      },
+      {
+        "id": "iris_chaff2",
+        "deck": "hanafuda",
+        "suit": "iris",
+        "rank": "chaff",
+        "name": "Iris Chaff"
+      },
+      {
+        "id": "peony_butterflies",
+        "deck": "hanafuda",
+        "suit": "peony",
+        "rank": "animal",
+        "name": "Butterflies",
+        "symbol": "🦋"
+      },
+      {
+        "id": "peony_ribbon",
+        "deck": "hanafuda",
+        "suit": "peony",
+        "rank": "ribbon",
+        "name": "Peony Blue Ribbon",
+        "symbol": "💙",
+        "tags": [
+          "blue"
+        ]
+      },
+      {
+        "id": "peony_chaff1",
+        "deck": "hanafuda",
+        "suit": "peony",
+        "rank": "chaff",
+        "name": "Peony Chaff"
+      },
+      {
+        "id": "peony_chaff2",
+        "deck": "hanafuda",
+        "suit": "peony",
+        "rank": "chaff",
+        "name": "Peony Chaff"
+      },
+      {
+        "id": "clover_boar",
+        "deck": "hanafuda",
+        "suit": "clover",
+        "rank": "animal",
+        "name": "Boar",
+        "symbol": "🐗"
+      },
+      {
+        "id": "clover_ribbon",
+        "deck": "hanafuda",
+        "suit": "clover",
+        "rank": "ribbon",
+        "name": "Bush Clover Red Ribbon"
+      },
+      {
+        "id": "clover_chaff1",
+        "deck": "hanafuda",
+        "suit": "clover",
+        "rank": "chaff",
+        "name": "Bush Clover Chaff"
+      },
+      {
+        "id": "clover_chaff2",
+        "deck": "hanafuda",
+        "suit": "clover",
+        "rank": "chaff",
+        "name": "Bush Clover Chaff"
+      },
+      {
+        "id": "pampas_moon",
+        "deck": "hanafuda",
+        "suit": "pampas",
+        "rank": "bright",
+        "name": "Moon",
+        "symbol": "🌕"
+      },
+      {
+        "id": "pampas_geese",
+        "deck": "hanafuda",
+        "suit": "pampas",
+        "rank": "animal",
+        "name": "Geese",
+        "symbol": "🦆"
+      },
+      {
+        "id": "pampas_chaff1",
+        "deck": "hanafuda",
+        "suit": "pampas",
+        "rank": "chaff",
+        "name": "Pampas Grass Chaff"
+      },
+      {
+        "id": "pampas_chaff2",
+        "deck": "hanafuda",
+        "suit": "pampas",
+        "rank": "chaff",
+        "name": "Pampas Grass Chaff"
+      },
+      {
+        "id": "chrysanthemum_cup",
+        "deck": "hanafuda",
+        "suit": "chrysanthemum",
+        "rank": "animal",
+        "name": "Sake Cup",
+        "symbol": "🍶",
+        "also_rank": "chaff"
+      },
+      {
+        "id": "chrysanthemum_ribbon",
+        "deck": "hanafuda",
+        "suit": "chrysanthemum",
+        "rank": "ribbon",
+        "name": "Chrysanthemum Blue Ribbon",
+        "symbol": "💙",
+        "tags": [
+          "blue"
+        ]
+      },
+      {
+        "id": "chrysanthemum_chaff1",
+        "deck": "hanafuda",
+        "suit": "chrysanthemum",
+        "rank": "chaff",
+        "name": "Chrysanthemum Chaff"
+      },
+      {
+        "id": "chrysanthemum_chaff2",
+        "deck": "hanafuda",
+        "suit": "chrysanthemum",
+        "rank": "chaff",
+        "name": "Chrysanthemum Chaff"
+      },
+      {
+        "id": "maple_deer",
+        "deck": "hanafuda",
+        "suit": "maple",
+        "rank": "animal",
+        "name": "Deer",
+        "symbol": "🦌"
+      },
+      {
+        "id": "maple_ribbon",
+        "deck": "hanafuda",
+        "suit": "maple",
+        "rank": "ribbon",
+        "name": "Maple Blue Ribbon",
+        "symbol": "💙",
+        "tags": [
+          "blue"
+        ]
+      },
+      {
+        "id": "maple_chaff1",
+        "deck": "hanafuda",
+        "suit": "maple",
+        "rank": "chaff",
+        "name": "Maple Chaff"
+      },
+      {
+        "id": "maple_chaff2",
+        "deck": "hanafuda",
+        "suit": "maple",
+        "rank": "chaff",
+        "name": "Maple Chaff"
+      },
+      {
+        "id": "willow_rain",
+        "deck": "hanafuda",
+        "suit": "willow",
+        "rank": "bright",
+        "name": "Rain Man",
+        "symbol": "☔",
+        "tags": [
+          "rain"
+        ]
+      },
+      {
+        "id": "willow_swallow",
+        "deck": "hanafuda",
+        "suit": "willow",
+        "rank": "animal",
+        "name": "Swallow",
+        "symbol": "🕊️"
+      },
+      {
+        "id": "willow_ribbon",
+        "deck": "hanafuda",
+        "suit": "willow",
+        "rank": "ribbon",
+        "name": "Willow Red Ribbon"
+      },
+      {
+        "id": "willow_lightning",
+        "deck": "hanafuda",
+        "suit": "willow",
+        "rank": "chaff",
+        "name": "Lightning",
+        "symbol": "⚡"
+      },
+      {
+        "id": "paulownia_phoenix",
+        "deck": "hanafuda",
+        "suit": "paulownia",
+        "rank": "bright",
+        "name": "Phoenix",
+        "symbol": "🔥"
+      },
+      {
+        "id": "paulownia_chaff1",
+        "deck": "hanafuda",
+        "suit": "paulownia",
+        "rank": "chaff",
+        "name": "Paulownia Chaff"
+      },
+      {
+        "id": "paulownia_chaff2",
+        "deck": "hanafuda",
+        "suit": "paulownia",
+        "rank": "chaff",
+        "name": "Paulownia Chaff"
+      },
+      {
+        "id": "paulownia_chaff3",
+        "deck": "hanafuda",
+        "suit": "paulownia",
+        "rank": "chaff",
+        "name": "Paulownia Chaff"
+      }
+    ],
+    "plugins_data/koikoi/sets": [
+      {
+        "id": "five_brights",
+        "deck": "hanafuda",
+        "name": "Five Brights",
+        "points": 10,
+        "kind": "count",
+        "rank": "bright",
+        "min": 5,
+        "replaces": [
+          "four_brights",
+          "rainy_four_brights",
+          "three_brights"
+        ],
+        "in_tray": false
+      },
+      {
+        "id": "four_brights",
+        "deck": "hanafuda",
+        "name": "Four Brights",
+        "points": 8,
+        "kind": "count",
+        "rank": "bright",
+        "min": 4,
+        "exclude_tag": "rain",
+        "replaces": [
+          "rainy_four_brights",
+          "three_brights"
+        ],
+        "in_tray": false
+      },
+      {
+        "id": "rainy_four_brights",
+        "deck": "hanafuda",
+        "name": "Rainy Four Brights",
+        "points": 7,
+        "kind": "count",
+        "rank": "bright",
+        "min": 4,
+        "require_tag": "rain",
+        "replaces": [
+          "three_brights"
+        ],
+        "in_tray": false
+      },
+      {
+        "id": "three_brights",
+        "deck": "hanafuda",
+        "name": "Three Brights",
+        "points": 5,
+        "kind": "count",
+        "rank": "bright",
+        "min": 3,
+        "exclude_tag": "rain"
+      },
+      {
+        "id": "flower_viewing",
+        "deck": "hanafuda",
+        "name": "Flower Viewing",
+        "points": 5,
+        "kind": "all",
+        "cards": [
+          "cherry_curtain",
+          "chrysanthemum_cup"
+        ]
+      },
+      {
+        "id": "moon_viewing",
+        "deck": "hanafuda",
+        "name": "Moon Viewing",
+        "points": 5,
+        "kind": "all",
+        "cards": [
+          "pampas_moon",
+          "chrysanthemum_cup"
+        ]
+      },
+      {
+        "id": "boar_deer_butterflies",
+        "deck": "hanafuda",
+        "name": "Boar, Deer, Butterflies",
+        "points": 5,
+        "kind": "all",
+        "cards": [
+          "clover_boar",
+          "maple_deer",
+          "peony_butterflies"
+        ]
+      },
+      {
+        "id": "poetry_ribbons",
+        "deck": "hanafuda",
+        "name": "Poetry Ribbons",
+        "points": 5,
+        "kind": "all",
+        "cards": [
+          "pine_ribbon",
+          "plum_ribbon",
+          "cherry_ribbon"
+        ]
+      },
+      {
+        "id": "blue_ribbons",
+        "deck": "hanafuda",
+        "name": "Blue Ribbons",
+        "points": 5,
+        "kind": "all",
+        "cards": [
+          "peony_ribbon",
+          "chrysanthemum_ribbon",
+          "maple_ribbon"
+        ]
+      },
+      {
+        "id": "both_ribbon_sets",
+        "deck": "hanafuda",
+        "name": "Poetry and Blue Ribbons",
+        "points": 10,
+        "kind": "all",
+        "cards": [
+          "pine_ribbon",
+          "plum_ribbon",
+          "cherry_ribbon",
+          "peony_ribbon",
+          "chrysanthemum_ribbon",
+          "maple_ribbon"
+        ],
+        "replaces": [
+          "poetry_ribbons",
+          "blue_ribbons"
+        ],
+        "in_tray": false
+      },
+      {
+        "id": "animals",
+        "deck": "hanafuda",
+        "name": "Animals",
+        "points": 1,
+        "kind": "count",
+        "rank": "animal",
+        "min": 5,
+        "per_extra": 1
+      },
+      {
+        "id": "ribbons",
+        "deck": "hanafuda",
+        "name": "Ribbons",
+        "points": 1,
+        "kind": "count",
+        "rank": "ribbon",
+        "min": 5,
+        "per_extra": 1
+      },
+      {
+        "id": "chaff",
+        "deck": "hanafuda",
+        "name": "Chaff",
+        "points": 1,
+        "kind": "count",
+        "rank": "chaff",
+        "min": 10,
+        "per_extra": 1
+      }
+    ],
+    "plugins_data/koikoi/opponents": [
+      {
+        "id": "koikoi_rival",
+        "name": "Rival",
+        "stop_at": 5,
+        "mistakes": 10
+      },
+      {
+        "id": "koikoi_gambler",
+        "name": "Gambler",
+        "stop_at": 10,
+        "mistakes": 5
+      },
+      {
+        "id": "koikoi_careful",
+        "name": "Careful Player",
+        "stop_at": 1,
+        "mistakes": 5
+      }
+    ],
+    "locale": [
+      {
+        "id": "koikoi.your_turn",
+        "val": "Your turn: tap a card in your hand."
+      },
+      {
+        "id": "koikoi.their_turn",
+        "val": "|name| is thinking…"
+      },
+      {
+        "id": "koikoi.select_none",
+        "val": "Nothing on the table matches. Tap it again to lay it down."
+      },
+      {
+        "id": "koikoi.select_one",
+        "val": "Tap it again to take the matching card."
+      },
+      {
+        "id": "koikoi.select_two",
+        "val": "Two cards match. Tap the one you want."
+      },
+      {
+        "id": "koikoi.select_three",
+        "val": "Tap it again to take all three."
+      },
+      {
+        "id": "koikoi.pick_flip",
+        "val": "You flipped |card|. Two cards match: tap the one you want."
+      },
+      {
+        "id": "koikoi.doubled_worth",
+        "val": "Worth |at| or more: doubled."
+      },
+      {
+        "id": "koikoi.doubled_continued",
+        "val": "|name| played on: doubled."
+      },
+      {
+        "id": "koikoi.stop_you",
+        "val": "You stop with |sets|: |points|."
+      },
+      {
+        "id": "koikoi.stop_them",
+        "val": "|name| stops with |sets|: |points|."
+      },
+      {
+        "id": "koikoi.out",
+        "val": "The cards ran out with nobody stopping: the dealer scores |points|."
+      },
+      {
+        "id": "koikoi.dealt_you",
+        "val": "You were dealt |set|: |points|."
+      },
+      {
+        "id": "koikoi.dealt_them",
+        "val": "|name| was dealt |set|: |points|."
+      },
+      {
+        "id": "koikoi.forced_you",
+        "val": "You take the hand: |points|."
+      },
+      {
+        "id": "koikoi.forced_them",
+        "val": "|name| takes the hand: |points|."
+      },
+      {
+        "id": "koikoi.hand_of",
+        "val": "Hand |n| of |total|"
+      },
+      {
+        "id": "koikoi.you",
+        "val": "You"
+      },
+      {
+        "id": "koikoi.next_hand",
+        "val": "Next hand"
+      },
+      {
+        "id": "koikoi.won",
+        "val": "You win, |a| to |b|."
+      },
+      {
+        "id": "koikoi.lost",
+        "val": "|name| wins, |a| to |b|."
+      },
+      {
+        "id": "koikoi.draw",
+        "val": "A draw, |a| to |b|."
+      },
+      {
+        "id": "koikoi.forfeit",
+        "val": "You left the table. |name| wins."
+      },
+      {
+        "id": "koikoi.close",
+        "val": "Close"
+      },
+      {
+        "id": "koikoi.leave_ask",
+        "val": "Leave the match? It counts as a loss."
+      },
+      {
+        "id": "koikoi.leave",
+        "val": "Leave"
+      },
+      {
+        "id": "koikoi.keep_playing",
+        "val": "Keep playing"
+      },
+      {
+        "id": "koikoi.deck_left",
+        "val": "Deck"
+      },
+      {
+        "id": "koikoi.need_item",
+        "val": "You need |item| to play."
+      },
+      {
+        "id": "koikoi.log_take_you",
+        "val": "You take |cards| with |card|."
+      },
+      {
+        "id": "koikoi.log_take_them",
+        "val": "|name| takes |cards| with |card|."
+      },
+      {
+        "id": "koikoi.log_lay_you",
+        "val": "You lay down |card|."
+      },
+      {
+        "id": "koikoi.log_lay_them",
+        "val": "|name| lays down |card|."
+      },
+      {
+        "id": "koikoi.log_flip_take_you",
+        "val": "You flip |card| and take |cards|."
+      },
+      {
+        "id": "koikoi.log_flip_take_them",
+        "val": "|name| flips |card| and takes |cards|."
+      },
+      {
+        "id": "koikoi.log_flip_lay_you",
+        "val": "You flip |card|: it stays on the table."
+      },
+      {
+        "id": "koikoi.log_flip_lay_them",
+        "val": "|name| flips |card|: it stays on the table."
+      },
+      {
+        "id": "koikoi.stop_desc",
+        "val": "Take |points| now and end the hand."
+      },
+      {
+        "id": "koikoi.continue_desc",
+        "val": "Play on for more. If |name| scores first, |name| scores double and you score nothing."
+      },
+      {
+        "id": "koikoi.called",
+        "val": "|name|: |label|!"
+      },
+      {
+        "id": "koikoi.banner_points",
+        "val": "|points|"
+      },
+      {
+        "id": "koikoi.points_one",
+        "val": "|n| point"
+      },
+      {
+        "id": "koikoi.points_many",
+        "val": "|n| points"
+      },
+      {
+        "id": "koikoi.result_won",
+        "val": "You win!"
+      },
+      {
+        "id": "koikoi.result_lost",
+        "val": "|name| wins"
+      },
+      {
+        "id": "koikoi.result_draw",
+        "val": "A draw"
+      },
+      {
+        "id": "koikoi.coach_start",
+        "val": "Match by suit: a card from your hand takes a table card of the same suit. Then a card is flipped from the deck and does the same."
+      }
+    ]
+  }
+}

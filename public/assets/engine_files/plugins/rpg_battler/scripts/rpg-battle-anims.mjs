@@ -194,7 +194,7 @@ export function animateSelfCast(casterId) {
  * The cast of a caster without a cast pose (see hasCastPose), which would otherwise not move at all
  * in the `cast` state: it gathers, rising a little taller and brighter, then pushes toward the
  * target and settles. Resolves at the push, the beat a travel sprite launches or an impact appears.
- * Reduced visual effects keeps the motion and drops the glow.
+ * Graphics at Medium or Low keeps the motion and drops the glow.
  * @param {string} casterId
  * @param {string} [targetId]
  * @returns {Promise<void>}
@@ -417,7 +417,7 @@ export function animateDeath(characterId) {
  * body swells as it takes it in. This is the whole cast of a merge ability — the ability's projectile
  * def gives it sound and VFX: `sound` as the leap starts, then at contact the def's impact plays on
  * the joined body (`hit_image` with `hit_sound`, or `hit_sound` alone).
- * The merged body is left invisible; processDeaths takes it off the field.
+ * The merged body is left invisible; the death sweep takes it off the field.
  * @param {string} mergedId @param {string} intoId @param {any} ability
  * @returns {Promise<void>}
  */
@@ -471,7 +471,7 @@ export function animateCaster(casterId, targetId, targetType, motion = casterMot
   return hasCastPose(casterId) ? animateSelfCast(casterId) : animateCastGesture(casterId, targetId);
 }
 
-const FRIENDLY_TARGETS = ['self', 'ally', 'self_and_ally', 'all_allies'];
+const FRIENDLY_TARGETS = ['self', 'ally', 'self_and_ally', 'all_allies', 'adjacent_allies'];
 
 /**
  * The caster's side of a cast, from the projectile def's `caster_animation`: `melee` lunges at the
@@ -921,6 +921,67 @@ export async function animateCast(casterId, targetId, targetType, ability, opts 
 }
 
 /**
+ * Where each body on the field stands right now (its viewport centre, and its height `h`), written
+ * into `into`. Taken before a death sweep, so a cast fired by a fallen combatant can still play
+ * from its spot once the body has left the field. Entries for bodies no longer on the field are kept.
+ * @param {string[]} ids @param {Map<string, {x:number,y:number,h:number}>} into
+ */
+export function noteBodySpots(ids, into) {
+  for (const id of ids) {
+    const el = getCharEl(id);
+    if (!el) continue;
+    // The death fade has shrunk and dropped the body (a scale and a shift about its own
+    // transform-origin), so its box is no longer where it stood: undo that transform to get the
+    // centre of the box it has in layout. `k` is the scale its ancestors put on it.
+    const box = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const t = new DOMMatrixReadOnly(cs.transform === 'none' ? undefined : cs.transform);
+    const [ox, oy] = cs.transformOrigin.split(' ').map(parseFloat);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const k = w && t.a ? box.width / (w * t.a) : 1;
+    into.set(id, {
+      x: box.left - k * (ox * (1 - t.a) + t.e) + k * w / 2,
+      y: box.top - k * (oy * (1 - t.d) + t.f) + k * h / 2,
+      h: k * h,
+    });
+  }
+}
+
+/**
+ * Animate a cast whose caster is off the field (a death rattle): no caster motion, just the
+ * ability's projectile def played from `origin`, the spot the body stood. A travel sprite flies
+ * from there to every target; an impact-only def blooms once on the spot and then on each target.
+ * Resolves when the effect should land, like animateCast.
+ * @param {{x:number,y:number}|null} origin @param {string[]} targetIds @param {any} ability
+ * @returns {Promise<void>}
+ */
+export async function animateCorpseCast(origin, targetIds, ability) {
+  impacts.clear();
+  const def = getProjectileDef(ability?.meta?.projectile);
+  const targets = targetIds.filter(Boolean);
+  if (!def) return;
+  const m = getSpeedMult();
+  /** @param {(id: string) => Promise<any>} fn */
+  const each = (fn) => Promise.all(targets.map((t, i) =>
+    (i ? new Promise(r => setTimeout(r, i * AREA_STAGGER_MS * m)) : Promise.resolve()).then(() => fn(t))));
+
+  if (def.travel_image && origin) {
+    const cfg = getConfig();
+    if (cfg.hit_juice !== false) {
+      const hit = { container: document.body, fixed: true, pos: origin, size: vfxSize(def.hit_size, cfg.projectile_hit_size || DEFAULT_HIT_SIZE), color: impactColor(def), k: strengthOf(def.impact_strength) || IMPACT_STRENGTH.light, m };
+      burst(hit);
+      sparks({ ...hit, sparks: cfg.hit_sparks ?? JUICE_DEFAULTS.sparks });
+    }
+    await each(t => animateProjectile(null, t, def, origin));
+    return;
+  }
+  playSounds(def.sound);
+  if (!def.hit_image) { playSounds(def.hit_sound); return; }
+  if (origin) await playHitVfx(def, null, origin);
+  await each(t => playHitVfx(def, t));
+}
+
+/**
  * Process effect results and play target animations.
  * @param {RpgEffectResult[]} results
  * @returns {Promise<void>}
@@ -954,7 +1015,7 @@ export async function animateEffects(results) {
 
   // Play death animations sequentially. `r.defeated` was stamped when the damage landed, but a
   // later result in the same batch can heal the target back above 0 (lifesteal lands after the
-  // thorns/reflect it triggered). processDeaths() re-checks liveness the same way, so trusting the
+  // thorns/reflect it triggered). The death sweep re-checks liveness the same way, so trusting the
   // stale flag here let the two disagree: the body faded to opacity 0 and nothing ever resets it,
   // leaving a live combatant permanently invisible. The Set also dedupes a target flagged twice.
   for (const charId of new Set(deathQueue)) {

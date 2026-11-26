@@ -56,6 +56,7 @@ Continue always replays the paragraph you left the game on. To see a change furt
 | Key | What it does |
 |---|---|
 | **Shift+R** | Replay the paragraph on screen, with your latest saved changes |
+| **Home** | Replay the scene on screen from where it began, with your latest saved changes |
 | **PageUp** | Back one paragraph – use it to try the other answer of a menu |
 | **Shift+S** | Save a snapshot of this moment, to load it again later |
 | **Ctrl+P** (**Cmd+P**) | In the editor: start a Playtest |
@@ -71,6 +72,10 @@ While you test, a speaker with no character yet still talks, and a picture that 
 A new game opens with **Hide empty tabs** on: the header shows only the tabs your game has data in, plus the dungeon tabs. The template fills the ones a story needs from the start, such as a sound in **Sounds**. An empty tab is still one hover away: each tab's menu lists its empty subtabs greyed, and **⋯** at the end of the row lists the tabs that are empty as a whole. Once a tab has data, it shows. To see every tab, switch **Hide empty tabs** off at the top of the **⋯** menu.
 
 @en/images/first_steps/more_menu.webp
+
+## Back and Forward
+
+The **←** and **→** at the start of the header step back and forward through the tabs, subtabs and dungeons you opened, like a browser. A jump from the content editor counts too: after following a scene link or opening a character from its id, **←** brings you back to the paragraph you were reading, scrolled where you left it. **Alt+←** / **Alt+→** and a mouse's side buttons do the same. The history starts over when you switch game or mod.
 
 ## Next
 

@@ -118,7 +118,7 @@ no-op.
 |---|---|---|
 | `battle_overlay_x_offset` | number | Horizontal fine-adjust (%) for the battle overlay from the slot center. Usually 0 – Art Manager tuning centers the body. Positive = right |
 | `battle_overlay_y_offset` | number | Vertical fine-adjust (%) for the battle overlay from the slot top. Tune per character height. Positive = down |
-| `battle_idle` | chooseOne | Looping idle animation for this character's battle slot — `float`, `bounce`, `hop`, `pan`, `pulse`, `breathe`, `ghost`, `glow`. Unset = the character's scene `idle` trait when it is one of these, else still – so `idle` alone makes a bat float in scenes and fights. Applies to enemy and player slots alike, in every battle and wave. The remaining engine idles are left out: they either animate the element the battle tweens own, or duplicate the battler's damage feedback |
+| `battle_idle` | chooseOne | Looping idle animation for this character's battle slot — `float`, `bounce`, `hop`, `pan`, `pulse`, `breathe`, `ghost`, `glow`, `tipsy`. Unset = the character's scene `idle` trait when it is one of these, else still – so `idle` alone makes a bat float in scenes and fights. Applies to enemy and player slots alike, in every battle and wave. The remaining engine idles are left out: they either animate the element the battle tweens own, or duplicate the battler's damage feedback |
 
 ## Character Views
 

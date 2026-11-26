@@ -156,9 +156,15 @@ export class Global {
 
   public userSettings!: Ref<Record<string, any>>;
 
-  /** The player chose Visual effects: Reduced; skip effects that redraw every frame (blurs, glows, particles). */
+  /** Graphics at Medium (`reduced`) or Low (`minimal`): skip effects that redraw every frame (blurs, glows, particles). */
   public get reducedEffects(): boolean {
-    return this.userSettings?.value?.visual_effects === 'reduced';
+    const value = this.userSettings?.value?.visual_effects;
+    return value === 'reduced' || value === 'minimal';
+  }
+
+  /** Graphics at Low (`minimal`): idle loops (float, sway…) hold still. A pose idle keeps its pose. */
+  public get stillIdles(): boolean {
+    return this.userSettings?.value?.visual_effects === 'minimal';
   }
 
   public openViewer: Ref<string> = ref('');
@@ -311,8 +317,6 @@ export class Global {
   private initUserSettings() {
     let defaultObject = this.optionsToObject(this.menuOptions.value);
     // Debug: console.log("MenuOptions object", defaultObject);
-    // A player whose OS asks for reduced motion starts with reduced effects; a stored choice still wins below.
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) defaultObject.visual_effects = 'reduced';
 
     // Get existing settings from localStorage
     const existingSettings = JSON.parse(localStorage.getItem('user-settings') || '{}');
@@ -325,10 +329,12 @@ export class Global {
 
     this.userSettings = useStorage('user-settings', mergedSettings);
 
-    // Visual effects: Reduced puts a class on <body>, so engine, plugin and game CSS can turn their
-    // heavy effects off with one selector (body.reduced-effects …).
+    // Graphics at Medium puts a class on <body>, so engine, plugin and game CSS can turn their heavy
+    // effects off with one selector (body.reduced-effects …). Low is Medium plus still idle loops, so
+    // it carries both classes.
     watch(() => this.userSettings.value.visual_effects, (value) => {
-      document.body.classList.toggle('reduced-effects', value === 'reduced');
+      document.body.classList.toggle('reduced-effects', value === 'reduced' || value === 'minimal');
+      document.body.classList.toggle('minimal-effects', value === 'minimal');
     }, { immediate: true });
 
     // Live music volume: registered here (not per-game) so it also covers main-menu music
@@ -767,11 +773,11 @@ export class Global {
       "character_templates", "character_traits", "character_views",
       "custom_choices", "dungeon_traits", "encyclopedia_trees", "galleries", "game_settings",
       "inventory_traits", "item_categories", "item_inventories", "item_recipes", "item_slots",
-      "item_templates", "item_traits", "locale", "music",
+      "item_templates", "item_traits", "locale", "marks", "music",
       "narrative_segments", "narrative_slots", "narrative_states", "narrative_tags",
       "pool_definitions", "pool_entries", "properties", "recipe_groups",
       "records", "scene_points", "skill_slots", "skill_trees", "sounds", "stat_groups",
-      "stat_meta", "status_meta",
+      "stat_meta", "status_groups", "status_meta",
     ];
 
     const paths = [...rootFiles];
@@ -877,6 +883,7 @@ export class Global {
     game.characterSystem.templatesMap = await this.fetchMapValues(gameId, `character_templates`, modsIds);
     game.characterSystem.buildInstancesMap();
     game.characterSystem.statusesMap = await this.fetchMapValues(gameId, `character_statuses`, modsIds);
+    game.characterSystem.statusGroupsMap = await this.fetchMapValues(gameId, `status_groups`, modsIds, '');
     game.characterSystem.skillSlotsMap = await this.fetchMapValues(gameId, `skill_slots`, modsIds);
     game.characterSystem.skillTreesMap = await this.fetchMapValues(gameId, `skill_trees`, modsIds);
     game.characterSystem.abilityDefinitionsMap = await this.fetchMapValues(gameId, `ability_definitions`, modsIds);
@@ -907,6 +914,8 @@ export class Global {
     await this.fetchMapValues(gameId, `inventory_traits`, modsIds);
     // point layouts ({inspect}, point-bound choices, {zoom}); read through getData('scene_points')
     await this.fetchMapValues(gameId, `scene_points`, modsIds);
+    // mark kinds ({mark: "id"} on events and choices); read through getData('marks')
+    await this.fetchMapValues(gameId, `marks`, modsIds);
 
     // load global variables
     let globalStats: PropertyObject[] = await this.loadAndMergeArrayFile<PropertyObject>(gameId, `properties`, modsIds);

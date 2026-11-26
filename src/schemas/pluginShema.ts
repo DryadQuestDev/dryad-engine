@@ -25,7 +25,7 @@ export const PluginSchema = {
                     propertyId: { type: 'string', tooltip: 'Property name in the data object' },
                     tooltip: { type: 'textarea', tooltip: 'Help text shown on hover' },
                     type: {
-                        type: 'chooseOne', tooltip: 'Field type', options: [
+                        type: 'chooseOne', tooltip: 'Field type. dungeonRoom stores a room as dungeon_id.room_id and dungeonScene a scene as dungeon_id.room_id.scene_id, picked from dropdowns or typed; dungeonRoom[] and dungeonScene[] are lists of them.', options: [
                             'string',
                             'number',
                             'range',
@@ -42,6 +42,10 @@ export const PluginSchema = {
                             'schema[]',
                             'color',
                             'date',
+                            'dungeonRoom',
+                            'dungeonRoom[]',
+                            'dungeonScene',
+                            'dungeonScene[]',
                         ],
                     },
                     options: { type: 'string[]', tooltip: 'Static options for dropdown/multi-select', show: { type: ['chooseOne', 'chooseMany'] } },
@@ -70,7 +74,7 @@ export const PluginSchema = {
                             propertyId: { type: 'string', tooltip: 'Property name in the nested object' },
                             tooltip: { type: 'textarea', tooltip: 'Help text shown on hover' },
                             type: {
-                                type: 'chooseOne', tooltip: 'Field type', options: [
+                                type: 'chooseOne', tooltip: 'Field type. dungeonRoom stores a room as dungeon_id.room_id and dungeonScene a scene as dungeon_id.room_id.scene_id, picked from dropdowns or typed; dungeonRoom[] and dungeonScene[] are lists of them.', options: [
                                     'string',
                                     'number',
                                     'range',
@@ -85,6 +89,10 @@ export const PluginSchema = {
                                     'file[]',
                                     'color',
                                     'date',
+                                    'dungeonRoom',
+                                    'dungeonRoom[]',
+                                    'dungeonScene',
+                                    'dungeonScene[]',
                                 ],
                             },
                             options: { type: 'string[]', tooltip: 'Static options for dropdown/multi-select', show: { type: ['chooseOne', 'chooseMany'] } },

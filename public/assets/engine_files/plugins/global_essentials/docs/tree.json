@@ -17,11 +17,14 @@
     "text_tags",
     "grades",
     "scene_points",
+    "marks",
+    "travel_dungeons",
     "dungeons_api"
   ],
   "characters": [
     "characters_overview",
     "actor_slots",
+    "people_in_rooms",
     "skills",
     "characters_computed",
     "abilities",

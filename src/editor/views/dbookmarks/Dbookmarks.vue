@@ -126,12 +126,7 @@ const isMapDungeon = computed(() => {
 
 const activeStateOptions = computed(() => {
   if (editor.map?.currentStates && editor.map?.stateIcons) {
-    let states = editor.map.currentStates.value;
-    // Only show fog_polygon tool for 'map' dungeon type
-    if (!isMapDungeon.value) {
-      states = states.filter(state => state !== 'rooms.fog_polygon');
-    }
-    return states.map(state => ({
+    return editor.map.toolsForDungeon().map(state => ({
       label: global.getString(state + '.title'),
       value: state,
       icon: editor.map.stateIcons[state] || 'pi-circle'

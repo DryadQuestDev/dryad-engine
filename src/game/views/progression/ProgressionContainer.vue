@@ -146,4 +146,20 @@ function closeProgression() {
   color: #fff;
   border-color: #666;
 }
+
+/* A phone plays in landscape: the tab row gives its height back to the content. */
+@media (max-height: 500px) {
+  .progression-container {
+    padding-top: 8px;
+  }
+
+  .tabs {
+    margin-bottom: 8px;
+  }
+
+  .tab {
+    padding: 6px 12px;
+    font-size: 0.9em;
+  }
+}
 </style>

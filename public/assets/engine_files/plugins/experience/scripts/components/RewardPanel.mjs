@@ -9,7 +9,8 @@ import { pendingReward, clearPending, getMc, toggleItemTrashed, isItemTrashed } 
 // game's own actions). Mounted twice:
 //   - slot `rpg-battle-result` (battle victory overlay; registered only when rpg_battler exists);
 //   - popup `reward_popup` — opened by the delayed `xp` scene action and scripted wins; closing
-//     it clears the pending reward and advances the scene.
+//     it clears the pending reward and lets the held flow go on (the paragraph's own move, else
+//     the next paragraph).
 // Each character with recorded XP gets a row: portrait, animated XP bar that rolls over on each
 // level (level chip pops, level-up sound), gained-XP count-up, and the before → after stat diff
 // the level-up statuses produced. Names/colors come off the game's own character_stats defs —
@@ -251,14 +252,14 @@ export const RewardPanel = defineComponent({
     `,
 });
 
-// Popup wrapper — modal card over the dimmed backdrop; closing advances the paragraph.
+// Popup wrapper — modal card over the dimmed backdrop; closing lets the held flow go on.
 // @ts-ignore - Vue overload resolution false positive in .mjs
 const RewardPopup = defineComponent({
   setup() {
     function close() {
       game.closePopup('reward_popup');
       clearPending();
-      game.nextScene();
+      game.resumeFlow();
     }
     const continueLabel = game.getLine('reward_continue');
     return { close, continueLabel };

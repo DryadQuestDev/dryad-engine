@@ -5,6 +5,9 @@ import { Global } from '../../../global/global';
 import type { DungeonRoomObject } from '../../../schemas/dungeonRoomSchema';
 import type { DungeonEncounterObject } from '../../../schemas/dungeonEncounterSchema';
 import EncounterEditPopup from '../encounter-edit-popup/EncounterEditPopup.vue';
+import RoomEditPopup, { type RoomPatch, type NewRoom } from '../room-edit-popup/RoomEditPopup.vue';
+import { parseTravelTarget } from '../../../shared/utils/travelRooms';
+import type { TravelPlate, TravelSpot } from '../../editorMap';
 import CollectablePopup from '../collectable-popup/CollectablePopup.vue';
 import InputText from 'primevue/inputtext';
 import Button from 'primevue/button';
@@ -270,8 +273,11 @@ const stateHandlers: StateHandler[] = [
     onMouseDown: (event: MouseEvent) => {
       if (event.button === 0 && editor.map) {
         event.stopPropagation();
-        console.log("Adding new room");
         const clickCoords = { x: mouseX.value, y: mouseY.value };
+        if (editor.map.isTravelMapView()) {
+          newRoomPosition.value = { x: clickCoords.x - editor.map.room_size_halfed, y: clickCoords.y - editor.map.room_size_halfed };
+          return;
+        }
         showPopup({
           title: 'Add New Room',
           label: 'Room ID:',
@@ -407,6 +413,18 @@ const stateHandlers: StateHandler[] = [
     onMouseLeave: () => { }
   },
   {
+    id: 'rooms.edit',
+    icon: 'pi-pencil',
+    onMouseDown: (event: MouseEvent, payload?: { room: DungeonRoomObject; modName: string }) => {
+      if (event.button !== 0 || !payload || !editor.map) return;
+      if (payload.modName !== editor.selectedMod) return;
+      event.stopPropagation();
+      const room = editableRooms()?.find((r) => r.id === payload.room.id);
+      if (room) roomForEdit.value = room as DungeonRoomObject;
+    },
+    onMouseMove: () => { }, onMouseUp: () => { }, onMouseLeave: () => { }
+  },
+  {
     id: 'rooms.delete',
     icon: 'pi-trash',
     onMouseDown: (event: MouseEvent, payload?: { room: DungeonRoomObject; modName: string }) => {
@@ -435,6 +453,16 @@ const stateHandlers: StateHandler[] = [
           connectionsRemoved = true;
         }
       });
+      for (const room of activeRooms) {
+        if (!Array.isArray(room.travel_to)) continue;
+        const kept = room.travel_to.filter((entry: string) => {
+          const target = parseTravelTarget(entry, editor.selectedDungeon ?? '');
+          return target.dungeon || target.room !== deletedRoomId;
+        });
+        if (kept.length === room.travel_to.length) continue;
+        if (kept.length) room.travel_to = kept;
+        else delete room.travel_to;
+      }
       //editor.notifyActiveObjectMutated()();
       if (editor.map && (connectionsRemoved || true)) editor.map.buildDoors();
     },
@@ -1103,6 +1131,109 @@ function handleCollectableCancel(): void {
 // --- End Collectable placement methods ---
 
 // --- Encounter Edit Popup Methods ---
+// --- Room Popup (travel dungeons): edits a room, or makes a new one where the map was clicked ---
+const roomForEdit = ref<DungeonRoomObject | null>(null);
+const newRoomPosition = ref<{ x: number; y: number } | null>(null);
+const dungeonRoomViews = computed(() => editor.map?.mergedRooms().map((r) => r.view) ?? []);
+const otherDungeons = computed(() => editor.dungeonsList.map((d) => d?.id).filter((id): id is string => !!id && id !== editor.selectedDungeon));
+
+function closeRoomPopup(): void {
+  roomForEdit.value = null;
+  newRoomPosition.value = null;
+}
+
+/** The open mod's room list when it is the list being edited. */
+function editableRooms(): Record<string, any>[] | null {
+  const activeRooms = editor.activeObject.value;
+  const modRoomsData = editor.map?.editorObject?.rooms.find((mod: { mod: string, val: DungeonRoomObject[] }) => mod.mod === editor.selectedMod);
+  return Array.isArray(activeRooms) && activeRooms === modRoomsData?.val ? activeRooms : null;
+}
+
+function newRoomIdError(id: string): string | null {
+  if (!id) return 'Room ID cannot be empty.';
+  // a dot splits dungeon from room in travel_to, and room from encounter in an encounter id
+  if (/[.\s]/.test(id)) return 'A room ID has no dots or spaces.';
+  const validation = editor.validateItemId(id);
+  if (!validation.isValid) return validation.message || 'Invalid Room ID.';
+  const rooms = editableRooms();
+  if (!rooms) return 'Cannot add a room: the room list is not open.';
+  if (rooms.some((room) => room.id === id)) return `Room ID "${id}" already exists.`;
+  return null;
+}
+
+/** Writes the popup's changed fields onto the room itself: nothing else on the room is touched. */
+function handleRoomSave(roomId: string, patch: RoomPatch): void {
+  const room = editableRooms()?.find((r) => r.id === roomId);
+  if (!room) return;
+  for (const key in patch) {
+    const value = patch[key as keyof RoomPatch];
+    if (value === undefined) delete room[key];
+    else room[key] = value;
+  }
+  if ('travel_to' in patch && patch.travel_to) openSpotId.value = roomId;
+}
+
+function handleRoomCreate(room: NewRoom): void {
+  const rooms = editableRooms();
+  if (!rooms || newRoomIdError(room.id)) return;
+  const { id, ...fields } = room;
+  rooms.push({ id, uid: editor.createUid(), ...fields });
+  if (room.travel_to?.length) openSpotId.value = id;
+}
+
+// --- Travel map: the spots, and the rooms listed under the open one ---
+const travelSpots = computed<TravelSpot[]>(() => editor.map?.isTravelMapView() ? editor.map.travelSpots() : []);
+const openSpotId = ref('');
+const openSpot = computed(() => travelSpots.value.find((spot) => spot.room.id === openSpotId.value && spot.plates.length));
+const PLATES_PER_ROW = 4;
+
+function spotNote(spot: TravelSpot): string {
+  const arrow = openSpotId.value === spot.room.id ? '▴' : '▾';
+  return spot.plates.length === 1 ? `→ ${spot.plates[0].name} ${arrow}` : `${spot.plates.length} rooms ${arrow}`;
+}
+
+/** Sizes of a spot's label, its "leads to" note and the plates under it, in step with the map picture. */
+function spotLayout(spot: TravelSpot) {
+  const map = editor.map;
+  const label = map.spotLabelSize();
+  const cx = (spot.room.x ?? 0) + map.room_size_halfed;
+  const nameY = (spot.room.y ?? 0) + map.room_size + label * 1.15;
+  const noteSize = label * 0.72;
+  const noteHeight = label * 1.05;
+  const noteWidth = (spotNote(spot).length + 2) * noteSize * 0.56;
+  const noteY = nameY + label * 0.75;
+  const plateW = label * 5.8, plateH = plateW * 9 / 16, gap = label * 0.35, pad = label * 0.4;
+  const plateNameSize = label * 0.55;
+  const cellH = plateH + label * 0.95;
+  const perRow = Math.min(PLATES_PER_ROW, Math.max(1, spot.plates.length));
+  const rows = Math.ceil(spot.plates.length / PLATES_PER_ROW);
+  const panelW = perRow * plateW + (perRow - 1) * gap + pad * 2;
+  const panelH = rows * cellH + (rows - 1) * gap + pad * 2;
+  // keep the list on the picture
+  const panelX = Math.max(0, Math.min(cx - panelW / 2, map.widthBackground - panelW));
+  // under the spot, or over it when there is no room left below
+  const below = noteY + noteHeight + label * 0.3;
+  const panelY = below + panelH <= map.heightBackground ? below : Math.max(0, (spot.room.y ?? 0) - label * 0.75 - panelH);
+  const plate = (index: number) => ({
+    x: panelX + pad + (index % PLATES_PER_ROW) * (plateW + gap),
+    y: panelY + pad + Math.floor(index / PLATES_PER_ROW) * (cellH + gap),
+  });
+  // a listed room's name is cut to its plate's width
+  const plateName = (name: string) => { const fits = Math.floor(plateW / (plateNameSize * 0.58)); return name.length > fits ? name.slice(0, fits - 1).trimEnd() + '…' : name; };
+  return { label, cx, nameY, noteSize, noteHeight, noteWidth, noteY, plateW, plateH, plateNameSize, plateName, panelX, panelY, panelW, panelH, plate };
+}
+
+function toggleSpot(spot: TravelSpot): void {
+  openSpotId.value = openSpotId.value === spot.room.id ? '' : spot.room.id;
+}
+
+/** A listed room takes the tools like a spot does; dragging one moves the spot it is listed under. */
+function onPlateMouseDown(event: MouseEvent, spot: TravelSpot, plate: TravelPlate): void {
+  if (editor.map.activeState.value === 'rooms.drag') return onMouseDownHandler(event, { room: spot.room, modName: spot.mod });
+  event.stopPropagation();
+  if (plate.room) onMouseDownHandler(event, { room: plate.room, modName: plate.mod });
+}
+
 function showEncounterEditPopup(encounter: DungeonEncounterObject): void {
   selectedEncounterForEdit.value = encounter;
   isEncounterPopupVisible.value = true;
@@ -1316,7 +1447,16 @@ const hideTooltip = () => {
   </div>
 
   <div v-else-if="editor.map.loadFailed.value" class="error-message">
-    <p>Map is not set up. Make sure to set dungeon type and the map's image in Config.</p>
+    <!-- a travel dungeon's room without a picture: say so, and keep the way to another room -->
+    <template v-if="editor.map.screenView.value === 'picture' && editor.map.editorObject.config?.dungeon_type === 'travel'">
+      <p>The room "{{ editor.map.screenRoomId.value }}" has no picture yet. Set its image in the Rooms tab to place encounters on it.</p>
+      <div v-if="editor.map.screenRoomIds().length > 1" class="screen-room-picker" @mousedown.stop>
+        <span>Room</span>
+        <Select :modelValue="editor.map.screenRoomId.value" :options="editor.map.screenRoomIds()" size="small"
+          @update:modelValue="(id: string) => editor.map.selectScreenRoom(id)" />
+      </div>
+    </template>
+    <p v-else>Map is not set up. Make sure to set dungeon type and the map's image in Config.</p>
   </div>
 
   <div v-else class="editor-content">
@@ -1371,7 +1511,7 @@ const hideTooltip = () => {
           <!-- map image -->
           <img v-if="editor.map.backgroundImage.value" class="map-image" draggable="false"
             :src="editor.map.backgroundImage.value"
-            :style="{ transform: 'scale(' + (editor.map.editorObject.config?.image_scaling ?? 1) + ')' }" />
+            :style="{ transform: 'scale(' + (editor.map.isTravelMapView() ? 1 : (editor.map.editorObject.config?.image_scaling ?? 1)) + ')' }" />
 
           <!-- encounters -->
           <template v-for="modEncounters in editor.map.editorObject?.encounters" :key="modEncounters.mod">
@@ -1454,7 +1594,47 @@ const hideTooltip = () => {
 
             <!-- a screen dungeon's picture shows encounters only: its rooms live on the room graph -->
             <g v-if="editor.map.screenView.value !== 'picture'" :transform="`translate(${editor.map.padding}, ${editor.map.padding})`">
-              <template v-for="modRooms in editor.map.editorObject.rooms" :key="modRooms.mod">
+              <!-- a travel dungeon: each room is a spot on the map picture, and the rooms a spot leads to are listed under it -->
+              <template v-if="editor.map.isTravelMapView()">
+                <g v-for="spot in travelSpots" :key="spot.room.id" class="travel-spot">
+                  <rect :x="spot.room.x ?? 0" :y="spot.room.y ?? 0" :width="editor.map.room_size" :height="editor.map.room_size"
+                    class="room-rect map-spot" :class="{ 'active': spot.mod === editor.selectedMod }" :id="'spot_' + spot.room.id"
+                    @mouseenter="showTooltip($event, spot.room.id)" @mouseleave="hideTooltip()"
+                    @mousedown="onMouseDownHandler($event, { room: spot.room, modName: spot.mod })" />
+                  <circle class="map-spot-ring" :class="{ 'active': spot.mod === editor.selectedMod }"
+                    :cx="spotLayout(spot).cx" :cy="(spot.room.y ?? 0) + editor.map.room_size_halfed"
+                    :r="editor.map.room_size_halfed + spotLayout(spot).label * 0.45" />
+                  <text class="room-name-text" :style="{ fontSize: spotLayout(spot).label + 'px' }"
+                    :x="spotLayout(spot).cx" :y="spotLayout(spot).nameY">{{ spot.name }}</text>
+                  <g v-if="spot.plates.length" class="spot-note" :class="{ 'missing': spot.plates.some((plate) => plate.missing) }" :id="'spot_note_' + spot.room.id" @mousedown.stop="toggleSpot(spot)">
+                    <rect class="spot-note-pill" :x="spotLayout(spot).cx - spotLayout(spot).noteWidth / 2" :y="spotLayout(spot).noteY"
+                      :width="spotLayout(spot).noteWidth" :height="spotLayout(spot).noteHeight" :rx="spotLayout(spot).noteHeight / 2" />
+                    <text class="spot-note-text" :style="{ fontSize: spotLayout(spot).noteSize + 'px' }"
+                      :x="spotLayout(spot).cx" :y="spotLayout(spot).noteY + spotLayout(spot).noteHeight / 2">{{ spotNote(spot) }}</text>
+                  </g>
+                </g>
+                <!-- drawn last, so the open list sits over the other spots -->
+                <g v-if="openSpot" class="travel-plates" :id="'spot_rooms_' + openSpot.room.id">
+                  <rect class="travel-plates-panel" :x="spotLayout(openSpot).panelX" :y="spotLayout(openSpot).panelY"
+                    :width="spotLayout(openSpot).panelW" :height="spotLayout(openSpot).panelH" :rx="spotLayout(openSpot).label * 0.3"
+                    @mousedown.stop />
+                  <g v-for="(plate, index) in openSpot.plates" :key="plate.entry" class="travel-plate" :id="'spot_room_' + plate.entry">
+                    <image v-if="plate.image" :href="plate.image" preserveAspectRatio="xMidYMid slice"
+                      :x="spotLayout(openSpot).plate(index).x" :y="spotLayout(openSpot).plate(index).y"
+                      :width="spotLayout(openSpot).plateW" :height="spotLayout(openSpot).plateH" />
+                    <rect class="room-rect travel-plate-frame" :class="{ 'active': !!plate.room && plate.mod === editor.selectedMod, 'no-picture': !plate.image, 'missing': plate.missing }"
+                      :x="spotLayout(openSpot).plate(index).x" :y="spotLayout(openSpot).plate(index).y"
+                      :width="spotLayout(openSpot).plateW" :height="spotLayout(openSpot).plateH"
+                      @mouseenter="showTooltip($event, plate.missing ? plate.entry + ' (not found)' : plate.entry)" @mouseleave="hideTooltip()"
+                      @mousedown="onPlateMouseDown($event, openSpot, plate)" />
+                    <text class="travel-plate-name" :class="{ 'missing': plate.missing }" :style="{ fontSize: spotLayout(openSpot).plateNameSize + 'px' }"
+                      :x="spotLayout(openSpot).plate(index).x + spotLayout(openSpot).plateW / 2"
+                      :y="spotLayout(openSpot).plate(index).y + spotLayout(openSpot).plateH + spotLayout(openSpot).label * 0.5">{{ spotLayout(openSpot).plateName(plate.name) }}</text>
+                  </g>
+                </g>
+              </template>
+
+              <template v-else v-for="modRooms in editor.map.editorObject.rooms" :key="modRooms.mod">
                 <g v-for="room in modRooms.val" :key="room.id">
                   <rect :x="room.x ?? 0" :y="room.y ?? 0" :width="editor.map.room_size" :height="editor.map.room_size"
                     class="room-rect" :class="{
@@ -1515,6 +1695,10 @@ const hideTooltip = () => {
   </div>
 
   <!-- Encounter Edit Popup -->
+  <RoomEditPopup v-if="roomForEdit || newRoomPosition" :room="roomForEdit" :position="newRoomPosition ?? undefined"
+    :rooms="dungeonRoomViews" :dungeons="otherDungeons" :currentDungeon="editor.selectedDungeon ?? ''"
+    :loadRooms="(id: string) => editor.map.loadDungeonRooms(id)" :idError="newRoomIdError"
+    @save="handleRoomSave" @create="handleRoomCreate" @close="closeRoomPopup" />
   <EncounterEditPopup v-if="isEncounterPopupVisible && selectedEncounterForEdit" :encounter="selectedEncounterForEdit!"
     :isVisible="isEncounterPopupVisible" @save="handleEncounterSave" @close="hideEncounterEditPopup" />
 

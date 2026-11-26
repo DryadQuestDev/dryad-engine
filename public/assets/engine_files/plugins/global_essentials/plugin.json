@@ -94,10 +94,23 @@
           "shimmy",
           "slumped",
           "sway",
+          "tipsy",
           "wave",
           "wiggle"
         ],
         "description": "Idle loop this character plays wherever it is staged in a scene – a bat or a moth-girl floats without an idle on every staging line. It applies when neither the staging line nor the slot template sets an idle and the actor has none to keep from an earlier slot; idle=none on a line cancels it. Battle plugins may read it too. Unset = still."
+      },
+      {
+        "id": "location",
+        "type": "dungeonRoom",
+        "uid": "gE7qLoc4Rm2x",
+        "description": "Where this character is: a room, written dungeon_id.room_id, optionally followed by @ and a stage slot (school.great_hall@pos5). A character with a location stands in that room while no scene is running, on that slot or on the next free one of the dungeon's resident slots, and is clicked to talk to. Empty = nowhere."
+      },
+      {
+        "id": "dialogue",
+        "type": "dungeonScene",
+        "uid": "gE7qDlg9Tk3w",
+        "description": "The scene this character plays when talked to, as dungeon.room.scene (riko_doc.main.talk). Played when the character is clicked where they stand in a room; plugins may offer it elsewhere, such as a Talk button on the character sheet. Empty = nothing to say."
       }
     ],
     "character_views": [
@@ -182,7 +195,7 @@
       },
       {
         "id": "use_scene",
-        "type": "string",
+        "type": "dungeonScene",
         "description": "Usable item: scene reference this item opens (dungeon_id.room_id.scene_id, room_id.scene_id, a full #id or an &anchor). Adds a Use choice that plays the scene with this item as the active one, so the scene can read |item| and end with {remove_item: true}.",
         "uid": "JQKijeR7vvvF"
       },
@@ -586,6 +599,34 @@
         "type": "boolean",
         "description": "The key is spent by the unlock (single-use keys). Off = the key stays in the bag.",
         "uid": "GEinvKeyConsume1"
+      }
+    ],
+    "marks": [
+      {
+        "uid": "VlCTxTYUuxKX",
+        "id": "quest_new",
+        "name": "New quest",
+        "image": "assets/engine_assets/ui/marks/quest_new.svg",
+        "color": "#f1c84b",
+        "order": -20
+      },
+      {
+        "uid": "zXUnBRB1JU6w",
+        "id": "quest",
+        "name": "Quest",
+        "image": "assets/engine_assets/ui/marks/quest.svg",
+        "color": "#7fcbe6",
+        "order": -10
+      },
+      {
+        "uid": "zQ58mwgUXubC",
+        "id": "clue",
+        "name": "Clue",
+        "image": "assets/engine_assets/ui/marks/clue.svg",
+        "color": "#ff8a3d",
+        "until_taken": true,
+        "fallback": true,
+        "order": 100
       }
     ]
   },

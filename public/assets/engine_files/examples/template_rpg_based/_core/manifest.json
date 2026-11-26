@@ -11,8 +11,7 @@
   "cover_assets": [
     "assets/engine_files/template_assets/covers/rpg.webp"
   ],
-  "starting_dungeon_room_id": "1",
-  "starting_dungeon_id": "template",
+  "starting_room": "template.1",
   "scripts": [
     "assets/engine_files/examples/template_rpg_based/_core/scripts/main.mjs"
   ],

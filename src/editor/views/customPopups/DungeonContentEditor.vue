@@ -33,6 +33,7 @@ import { focusMode } from '../../focusMode';
 import { activateAllLazy } from './dungeonEditor/useLazyMount';
 import { markFirstStep } from '../../firstSteps';
 import { pendingPlace, type PlayPlace } from '../../openAt';
+import type { HistoryView } from '../../editorHistory';
 import { conditionsOf, editingScene, parseParams, type PlayTarget } from '../../playFrom';
 import PlayFromPopover from './dungeonEditor/PlayFromPopover.vue';
 import { isCommentLine } from '../../../utility/dungeonEditor/comments';
@@ -1035,6 +1036,14 @@ function sceneExistsForBlock(blockIndex: number, sceneId: string): boolean {
 }
 provide('sceneExistsForBlock', sceneExistsForBlock);
 
+/** Scroll to a scene in the same room as a block, as a history step (a choice's own scene). */
+function jumpToSceneForBlock(blockIndex: number, sceneId: string) {
+  const dungeon = localItem.value?.id;
+  if (!dungeon) return;
+  jumpToTarget({ kind: 'scene', dungeon, room: roomByBlockIndex.value[blockIndex] ?? '', scene: sceneId });
+}
+provide('jumpToSceneForBlock', jumpToSceneForBlock);
+
 // Debounced ref instead of computed: `buildDocumentIndex` does
 // `jsonrepair` + `JSON.parse` for every `{...}` block (~1.8ms per keystroke
 // on dense docs per profiler). Index dropdowns (Actions/Flags/Anchors) are
@@ -1757,6 +1766,7 @@ function scheduleAssistIndex() {
     const ctx = lintCtx.value;
     if (!assistCache || assistCache.key !== serialized.value || !id || !ctx) return;
     assistCache.self = indexDungeon(doc.value, ctx.dungeons.get(id)?.rooms ?? []);
+    assistVersion.value++;
   }, 400);
 }
 
@@ -1804,7 +1814,10 @@ function blockIndexFor(target: Exclude<JumpTarget, { kind: 'entity' }>): number 
   });
 }
 
-/** Ctrl+click on an id: an entity opens its tab (saving first), a scene or anchor scrolls to its block. */
+/**
+ * A click on a linked id: an entity opens its tab (saving first), a scene
+ * or anchor scrolls to its block. Each jump is a history entry, so Back returns here.
+ */
 async function jumpToTarget(target: JumpTarget) {
   if (target.kind === 'entity') {
     const tab = tabForRef(target.ref);
@@ -1815,21 +1828,61 @@ async function jumpToTarget(target: JumpTarget) {
     emit('request-save-jump', { mainTab: tab.mainTab, subTab: tab.subTab, entityId: target.id });
     return;
   }
-  if (target.dungeon !== localItem.value?.id) {
-    if (editorInstance.hasUnsavedChanges.value) {
-      global.addNotification('Save your changes before opening another dungeon');
-      return;
-    }
+  if (target.dungeon === localItem.value?.id) {
+    const index = blockIndexFor(target);
+    if (index >= 0) await editorInstance.history.track(async () => jumpToBlock(index), { push: true });
+    return;
+  }
+  if (editorInstance.hasUnsavedChanges.value) {
+    global.addNotification('Save your changes before opening another dungeon');
+    return;
+  }
+  await editorInstance.history.track(async () => {
     await editorInstance.setDungeon(target.dungeon);
     if (editorInstance.selectedDungeon !== target.dungeon) return;
     await nextTick();
-  }
-  const index = blockIndexFor(target);
-  if (index >= 0) jumpToBlock(index);
+    const index = blockIndexFor(target);
+    if (index >= 0) jumpToBlock(index);
+  });
 }
 
+// Bumped whenever what the links resolve against changes: the check context, the dungeon's index.
+const assistVersion = ref(0);
+watch(lintCtx, () => { assistVersion.value++; });
+
 const activeAssist = shallowRef<ContentAssist | null>(null);
-provide(CONTENT_ASSIST, { place: assistPlace, autoOpen: suggest, jump: jumpToTarget, active: activeAssist });
+provide(CONTENT_ASSIST, {
+  place: assistPlace, autoOpen: suggest, jump: jumpToTarget, active: activeAssist, version: assistVersion,
+  opens: (target) => target.kind !== 'entity' || tabForRef(target.ref) !== null,
+});
+
+// Back / Forward: leaving keeps the scroll position, coming back restores it.
+const historyView: HistoryView = {
+  owns: (entry) => entry.main === 'dungeons' && entry.sub === 'content' && entry.dungeon === localItem.value?.id,
+  capture: () => findTopBlockAnchor(),
+};
+editorInstance.history.setView(historyView);
+onBeforeUnmount(() => editorInstance.history.clearView(historyView));
+
+/** Scroll back to where a history entry was left, once its card is built. */
+function landOnView(anchor: ScrollAnchor, frames = 30) {
+  const idx = findBlockIndexByAnchor(anchor);
+  if (idx < 0) return;
+  const built = !renderThrough(idx) && blocksListRef.value?.querySelector(`[data-block-index="${idx}"]`);
+  if (!built) {
+    if (frames > 0) requestAnimationFrame(() => landOnView(anchor, frames - 1));
+    return;
+  }
+  restoreScrollTo(idx, anchor.offset);
+}
+
+// Deferred past the mount's own scroll restore, which would otherwise win.
+watch([editorInstance.history.pendingView, () => localItem.value?.id], ([entry, id]) => {
+  if (!entry || entry.dungeon !== id || entry.main !== 'dungeons' || entry.sub !== 'content') return;
+  editorInstance.history.pendingView.value = null;
+  const anchor = entry.view as ScrollAnchor | null | undefined;
+  if (anchor) window.setTimeout(() => landOnView(anchor), 0);
+}, { immediate: true });
 
 /** Run the checks now and count the errors: the tab's Save asks before saving past any. */
 function lintErrorCount(): number {
@@ -2212,7 +2265,7 @@ function questKindOf(id: string | undefined): QuestKind | null {
                 <span class="auto-open-label">En dash</span>
               </label>
               <label class="auto-open-toggle"
-                v-tooltip.right="'Suggest ids and names as you type inside {…}, if{}, |, [[ and [. Ctrl+Space suggests anywhere; hover an id to see it, Ctrl+click to open it.'">
+                v-tooltip.right="'Suggest ids and names as you type inside {…}, if{}, |, [[ and [. Ctrl+Space suggests anywhere; hover an id to see it, click a highlighted one to open it.'">
                 <ToggleSwitch v-model="suggest" />
                 <span class="auto-open-label">Suggestions</span>
               </label>

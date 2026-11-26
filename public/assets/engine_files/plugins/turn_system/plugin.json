@@ -1,9 +1,9 @@
 {
   "id": "turn_system",
   "name": "Turn System",
-  "description": "Global map-turn clock. A saved turn counter advances on each room entry (optional) and via the turn action/service, ticking limited status durations and stack_bleeding statuses on all characters and firing turn_advanced. Adds a Wait button to the map toolbar.",
+  "description": "Global map-turn clock. A saved turn counter advances on each room entry (optional) and via the turn action/service, ticking limited status durations and stack_bleeding statuses on all characters and firing turn_advanced. Timelines give groups of dungeons their own world clock for timestamps and collectable regrowth. Adds a Wait button to the map toolbar.",
   "author": "Nekon",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "order": -1,
   "scripts": [
     "main.mjs"
@@ -22,6 +22,27 @@
           "type": "boolean",
           "defaultValue": true,
           "tooltip": "Each room entry passes one turn. Turn it off when rooms are places the player moves between freely (e.g. VN screens of a hub) and time should only pass through {turn}, the service and the Wait button."
+        }
+      }
+    },
+    {
+      "id": "timelines",
+      "name": "Timelines",
+      "isArray": true,
+      "schema": {
+        "id": {
+          "type": "string",
+          "required": true,
+          "tooltip": "Timeline id, picked in a dungeon's timeline trait. Dungeons without one are on \"main\"."
+        },
+        "away_rate": {
+          "type": "number",
+          "defaultValue": 0,
+          "tooltip": "Turns this timeline passes per turn the player spends in another timeline. 0 = it waits for the player; 0.2 = one turn per 5 away; 10 = ten per turn away. Fractions carry over. The timeline the player stands in always passes one turn per turn."
+        },
+        "description": {
+          "type": "textarea",
+          "tooltip": "What this timeline is. Authoring reference only, never shown in game."
         }
       }
     }
@@ -46,6 +67,21 @@
         "id": "stack_bleeding",
         "type": "number",
         "description": "Stacks lost per adventure turn (turn_system tick). 0/absent = no bleeding. The status is removed when it bleeds to 0 stacks."
+      }
+    ],
+    "dungeon_traits": [
+      {
+        "id": "timeline",
+        "type": "chooseOne",
+        "fromFile": "plugins_data/turn_system/timelines",
+        "description": "The world clock this dungeon runs on (Timelines tab). Empty = \"main\". Timestamps and _turns_since on this dungeon's flags, and its collectables' regrowth, count this timeline's turns, which pass only while the player is in it, or at its away rate while they are elsewhere. Statuses follow the player's own clock wherever they are."
+      }
+    ],
+    "plugins_data/turn_system/timelines": [
+      {
+        "id": "main",
+        "away_rate": 0,
+        "description": "Where every dungeon without a timeline trait runs."
       }
     ]
   }

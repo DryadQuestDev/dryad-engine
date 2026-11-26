@@ -34,6 +34,8 @@ const I_RE = new RegExp(
 const WAS_RE = /(\|(?:i|I|we|We)(?:'\w+)?\|\s+)(was|wasn['’]t)(?![\w|'’])/g;
 
 const SENTENCE_END_RE = /[.!?…](?:[)\]"'”’]*)?\s*$/;
+// A line break inside one paragraph (a quest log's `<br><br>`) starts a new sentence too.
+const BREAK_END_RE = /<br\s*\/?>\s*$/i;
 
 /** Straight-apostrophe canonical form of a matched word. */
 function canonical(word: string): string {
@@ -67,7 +69,7 @@ function convertSegment(
         // we're past the carried-in state — recompute from the text before the match.
         if (/\S/.test(before)) {
             sentenceStart = SENTENCE_END_RE.test(before.trimEnd()) ||
-                /[.!?…][)\]"'”’]*\s+$/.test(before);
+                /[.!?…][)\]"'”’]*\s+$/.test(before) || BREAK_END_RE.test(before);
         } else if (last > 0) {
             // Whitespace only since the previous I-form: that one was mid-sentence prose.
             sentenceStart = false;
@@ -83,7 +85,7 @@ function convertSegment(
 
     // Trailing state for the next segment on this line.
     const tail = result.trimEnd();
-    const outState = tail === '' ? atSentenceStart : SENTENCE_END_RE.test(tail);
+    const outState = tail === '' ? atSentenceStart : SENTENCE_END_RE.test(tail) || BREAK_END_RE.test(tail);
 
     const withWas = result.replace(WAS_RE, (_full, subject, word) => {
         bump();
@@ -102,6 +104,17 @@ const SPEAKER_RE = /^(\w+)!?:\s*/;
 // **markdown**), so reaching for a tag is itself the signal "this text is literal".
 const HTML_PAIR_RE = /<(\w+)[^<>]*>.*?<\/\1\s*>/g;
 
+/** The condition keyword (`if`, `ifOr`, `else`, `fi`) whose `{` sits at `braceStart`, or '' for an action object. */
+function conditionKeyword(line: string, braceStart: number): string {
+    for (const kw of ['ifOr', 'else', 'if', 'fi']) {
+        const kwStart = braceStart - kw.length;
+        if (kwStart >= 0 && line.substring(kwStart, braceStart) === kw && !/\w/.test(kwStart > 0 ? line[kwStart - 1] : '')) {
+            return kw;
+        }
+    }
+    return '';
+}
+
 /**
  * Convert one prose line: braces, quoted dialogue and tag-wrapped text are
  * protected, everything else runs through the word conversion with a per-line
@@ -112,14 +125,18 @@ function convertProseLine(line: string, bump: () => void): string {
     // Braces and tags are structural, so they leave the sentence state alone;
     // quotes are spoken content, so what follows is mid-sentence unless the
     // quote ended with .!? itself.
-    type Protected = { start: number; end: number; kind: 'brace' | 'quote' };
-    const protectedRanges: Protected[] =
-        findBraceRanges(line).map(([start, end]) => ({ start, end, kind: 'brace' as const }));
+    // A condition's keyword is protected with its braces: left as prose, the "if" of
+    // `if{…}I look` would read as a word and put the I mid-sentence.
+    type Protected = { start: number; end: number; kind: 'brace' | 'quote' | 'tag'; condition?: string };
+    const protectedRanges: Protected[] = findBraceRanges(line).map(([start, end]) => {
+        const condition = conditionKeyword(line, start);
+        return { start: start - condition.length, end, kind: 'brace' as const, condition };
+    });
 
     HTML_PAIR_RE.lastIndex = 0;
     let tagMatch: RegExpExecArray | null;
     while ((tagMatch = HTML_PAIR_RE.exec(line)) !== null) {
-        protectedRanges.push({ start: tagMatch.index, end: tagMatch.index + tagMatch[0].length, kind: 'brace' });
+        protectedRanges.push({ start: tagMatch.index, end: tagMatch.index + tagMatch[0].length, kind: 'tag' });
     }
     let quoteStart = -1;
     for (let i = 0; i < line.length; i++) {
@@ -138,7 +155,9 @@ function convertProseLine(line: string, bump: () => void): string {
     let converted = '';
     let pos = 0;
     let sentenceStart = true; // each line/paragraph starts a sentence
-    for (const { start, end, kind } of protectedRanges) {
+    // Where each open if{…} began: only one branch is shown, so its else{…} starts from the same place.
+    const branchStarts: boolean[] = [];
+    for (const { start, end, kind, condition } of protectedRanges) {
         if (start > pos) {
             const seg = convertSegment(line.slice(pos, start), sentenceStart, bump);
             converted += seg.text;
@@ -148,6 +167,16 @@ function convertProseLine(line: string, bump: () => void): string {
         converted += protectedText;
         if (kind === 'quote') {
             sentenceStart = /[.!?…]["”]\s*$/.test(protectedText);
+        } else if (kind === 'tag') {
+            // Around a word a tag changes nothing; around a whole sentence
+            // (<span>*He said so.*</span>) the sentence ends inside it.
+            if (/[.!?…][)\]"'”’*]*\s*<\/\w+\s*>$/.test(protectedText)) sentenceStart = true;
+        } else if (condition === 'if' || condition === 'ifOr') {
+            branchStarts.push(sentenceStart);
+        } else if (condition === 'else' && branchStarts.length) {
+            sentenceStart = branchStarts[branchStarts.length - 1];
+        } else if (condition === 'fi') {
+            branchStarts.pop();
         }
         pos = Math.max(pos, end);
     }
@@ -186,6 +215,14 @@ export function convertPov(text: string, options: { mcId?: string } = {}): { tex
     for (const line of lines) {
         if (line.trimStart().startsWith('//')) {
             outLines.push(line);
+            continue;
+        }
+
+        // A choice label is a sentence of its own: convert it without its `~`, which
+        // would read as text and put a leading I mid-sentence.
+        const choice = /^~\s*/.exec(line);
+        if (choice) {
+            outLines.push(choice[0] + convertProseLine(line.slice(choice[0].length), bump));
             continue;
         }
 

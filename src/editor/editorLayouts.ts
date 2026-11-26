@@ -162,6 +162,8 @@ export function hintDefault(hint: EditorLayoutHint | undefined, field: Schemable
       return { found: true, value: String(raw).trim().toLowerCase() === 'true' };
     case 'chooseMany':
     case 'string[]':
+    case 'dungeonRoom[]':
+    case 'dungeonScene[]':
       return { found: true, value: String(raw).split(',').map(part => part.trim()).filter(Boolean) };
     default:
       return { found: true, value: String(raw) };

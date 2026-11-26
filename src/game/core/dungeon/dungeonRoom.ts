@@ -24,6 +24,10 @@ export class DungeonRoom {
     descriptionEncounter: DungeonEncounter;
 
     id: string = "";
+    // The name the player reads; empty = the id.
+    name: string = "";
+    // Travel dungeons: where this room's spot on the travel map leads (see shared/utils/travelRooms).
+    travelTo: string[] = [];
 
     x: number = 0;
     y: number = 0;

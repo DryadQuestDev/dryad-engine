@@ -1,0 +1,114 @@
+[
+  {
+    "id": "_config_",
+    "params": {
+      "id": "template",
+      "dungeon_type": "travel",
+      "music": "music_track1",
+      "image": "assets/engine_files/template_assets/maps/riko_travel_map.webp",
+      "resident_slots": [
+        {
+          "uid": "35LBmQj8yGx4",
+          "slot": "middle"
+        },
+        {
+          "uid": "6btPuZr6T5cU",
+          "slot": "right"
+        }
+      ],
+      "map_width": 2560,
+      "map_height": 1251,
+      "picture_sizes": {
+        "assets/engine_files/template_assets/bgs/rikomap_floor1.webp": {
+          "width": 1920,
+          "height": 1080
+        },
+        "assets/engine_files/template_assets/bgs/rikomap_floor2.webp": {
+          "width": 1920,
+          "height": 1080
+        }
+      }
+    },
+    "source": {
+      "hash": "2a9fp81644o"
+    }
+  },
+  {
+    "id": "$dungeon_name",
+    "val": "Chapter 1"
+  },
+  {
+    "id": "@bedroom.description",
+    "val": "Riko's bedroom. She gave you her bed for the night, and the desk by the window is buried in her notes."
+  },
+  {
+    "id": "#bedroom.arrive.1.1.1",
+    "val": "Something sweet is baking downstairs.{flag: \"arrived = 1\", travel_map: true}",
+    "params": {
+      "if": "arrived = 0"
+    },
+    "flags": [
+      "arrived = 1"
+    ],
+    "actions": [
+      "flag",
+      "travel_map"
+    ]
+  },
+  {
+    "id": "@bedroom.desk",
+    "val": "A desk covered in notes and half-finished sketches."
+  },
+  {
+    "id": "!bedroom.desk.read",
+    "val": "Read the notes"
+  },
+  {
+    "id": "#bedroom.desk~read.1.1.1",
+    "val": "The top note says: *Water the plants. Fix the lamp. Call Mom.*{sound: \"page_turn\", flag: \"notes_read = 1\"}",
+    "flags": [
+      "notes_read = 1"
+    ],
+    "actions": [
+      "sound",
+      "flag"
+    ]
+  },
+  {
+    "id": "@living_room.description",
+    "val": "The living room. A low table waits on the rug in front of the TV, and the stairs climb back up to the bedroom.if{notes_read = 1} The lamp from the note stands dark in the corner.fi{}"
+  },
+  {
+    "id": "#living_room.talk_riko.1.1.1",
+    "val": "riko: Morning! I made cinnamon rolls."
+  },
+  {
+    "id": "#living_room.talk_riko.1.1.2",
+    "val": "Riko licks a bit of icing off her thumb.",
+    "anchor": "riko_menu"
+  },
+  {
+    "id": "~living_room.talk_riko.2.1",
+    "val": "\"Can I have one?\""
+  },
+  {
+    "id": "#living_room.talk_riko.2.1.1",
+    "val": "riko: Once my list is done.if{notes_read = 0} It's on my desk upstairs.fi{}{choices: \"&riko_menu\"}",
+    "links": [
+      {
+        "kind": "choices",
+        "to": "&riko_menu"
+      }
+    ],
+    "actions": [
+      "choices"
+    ]
+  },
+  {
+    "id": "~living_room.talk_riko.2.2",
+    "val": "Leave",
+    "params": {
+      "exit": true
+    }
+  }
+]

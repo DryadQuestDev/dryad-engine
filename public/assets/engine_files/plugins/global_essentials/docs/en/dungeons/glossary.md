@@ -22,7 +22,7 @@ There are three kinds of **choice**, and they differ in where they attach:
 | `~` | **Branch choice** | the *next row* of a scene – picking one steps into that branch's prose |
 | `>` | **Inline choice** | the paragraph directly above it |
 
-All three take the same params: `if` / `ifOr` to hide a choice, `active` / `activeOr` to grey it out, `clue` to highlight it until the player takes it, and any action. Mark a choice `{clue: true}` and it stands out as an unfollowed hint – and in map dungeons the encounter holding it glows too, until you've picked it. See ->builtins.actions.
+All three take the same params: `if` / `ifOr` to hide a choice, `active` / `activeOr` to grey it out, `mark` to put a mark on it, and any action. `{mark: "clue"}` flags an unfollowed hint until the player picks it, and the encounter holding it carries the mark on the map. See ->builtins.actions and ->dungeons.marks.
 
 The engine parses this text into structured data and uses it to drive:
 
@@ -246,7 +246,6 @@ Fields on a `collectable` encounter:
 | `collect_pool` | Gather table name (e.g. `gather`) – the item is drawn at dungeon creation instead of authored. Overrides `collect_item` |
 | `collect_quantity` | How many one Collect grants (default 1) |
 | `regrow` | Turns until it comes back after collecting. Empty/0 = one-time |
-| `collect_clue` | Glow on the map until collected |
 
 Clicking **Collect** adds the item(s) to the party inventory (with the usual "added" flash) and the encounter fades out. One-time collectables stay gone – the engine remembers, no flags needed. With `regrow`, the node returns after that many map turns (**requires the turn_system plugin** or another time plugin that calls `game.tickCollectables`).
 

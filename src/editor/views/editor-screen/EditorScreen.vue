@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { Editor } from '../../editor';
 import { EDITOR_TABS, type EditorTab } from '../../editorTabs';
+import type { DungeonType } from '../../../schemas/dungeonConfigSchema';
 import { Global } from '../../../global/global';
 import EditorContent from '../editor-content/EditorContent.vue';
 import LoadGamePopup from '../LoadGamePopup.vue';
@@ -12,6 +13,7 @@ import ToggleSwitch from 'primevue/toggleswitch';
 import DungeonSelect from '../shared/DungeonSelect.vue';
 import PlaytestMenu from './PlaytestMenu.vue';
 import FocusStrip from './FocusStrip.vue';
+import HistoryButtons from './HistoryButtons.vue';
 import {
   startPlaytest,
   continuePlaytest,
@@ -67,8 +69,28 @@ watch(() => editor.selectedGame, (game) => {
 // const visibleMainTabs = computed(() => editor.visibleMainTabs || []);
 // const getSecondaryTabsForCurrentMain = () => editor.getSecondaryTabsForCurrentMain() || [];
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+function isEditable(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+}
+
+// The docs viewer keeps its own Back / Forward on the same keys; a modal popup edits the open tab,
+// and switching tabs under it would save it into the wrong file.
+function historyKeysFree(): boolean {
+  return !global.openViewer.value && !document.querySelector('.p-dialog-mask');
+}
+
 // Keyboard shortcut handler
 function handleKeyDown(event: KeyboardEvent) {
+  // Alt+←/→: Back / Forward, as in a browser. On a Mac, Option+arrow moves by word in a text field.
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(isMac && isEditable(event.target)) && historyKeysFree()) {
+    event.preventDefault();
+    if (event.key === 'ArrowLeft') editor.history.back();
+    else editor.history.forward();
+    return;
+  }
   // Ctrl/Cmd+P for playtest
   if ((event.ctrlKey || event.metaKey) && event.key === 'p') {
     event.preventDefault();
@@ -80,6 +102,14 @@ function handleKeyDown(event: KeyboardEvent) {
   }
 }
 
+// A mouse's side buttons: Back / Forward. Handled on mouseup, where a browser would navigate the page.
+function handleMouseButtons(event: MouseEvent) {
+  if ((event.button !== 3 && event.button !== 4) || !historyKeysFree()) return;
+  event.preventDefault();
+  if (event.button === 3) editor.history.back();
+  else editor.history.forward();
+}
+
 // Lifecycle hooks
 onMounted(() => {
   console.log(`${componentName.value} component mounted.`);
@@ -89,11 +119,13 @@ onMounted(() => {
 
   // Add keyboard shortcut listener
   window.addEventListener('keydown', handleKeyDown);
+  window.addEventListener('mouseup', handleMouseButtons);
 });
 
 onUnmounted(() => {
   clearEditorTheme();
   window.removeEventListener('keydown', handleKeyDown);
+  window.removeEventListener('mouseup', handleMouseButtons);
   cancelCloseHoverMenu();
 });
 
@@ -130,7 +162,7 @@ function allSubtabsForMainTab(mainTabId: string) {
   if (dungeonConfig) {
     filteredSubtabs = filteredSubtabs.filter(subtab =>
       !subtab.specificDungeonTypes ||
-      subtab.specificDungeonTypes.includes(dungeonConfig.dungeon_type as 'map' | 'screen' | 'text')
+      subtab.specificDungeonTypes.includes(dungeonConfig.dungeon_type as DungeonType)
     );
   }
 
@@ -253,6 +285,9 @@ function searchDungeon(event: Event): void {
         <Button icon="pi pi-window-maximize" text size="small" class="focus-toggle" :disabled="!canFocus"
           aria-label="Focus" v-tooltip.bottom="`Focus: one slim header for more room (${FOCUS_KEY}). F11 also hides the window's title bar.`"
           @click="toggleFocusMode" />
+
+        <!-- Back / Forward through the tabs and the content editor's jumps -->
+        <HistoryButtons />
 
         <!-- Light / Dark Theme Toggle -->
         <Button :icon="editorTheme === 'dark' ? 'pi pi-sun' : 'pi pi-moon'" @click="toggleEditorTheme"

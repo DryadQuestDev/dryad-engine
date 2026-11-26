@@ -34,7 +34,11 @@ const markers = computed<Marker[]>(() => {
 });
 
 function pick(marker: Marker) {
-  if (game.coreSystem.getState('disable_ui') || !marker.available) return;
+  if (game.coreSystem.getState('disable_ui')) return;
+  if (!marker.available) {
+    marker.choice.notifyLocked();
+    return;
+  }
   if (!game.trigger('scene_point_pick', sps.activeLayout.value?.id ?? '', marker.id, marker.choice)) return;
   marker.choice.do();
 }
@@ -134,7 +138,7 @@ watch(() => sps.markersShown.value, async (shown) => {
 }
 
 .scene-point.unavailable {
-  cursor: default;
+  cursor: not-allowed;
   opacity: 0.45;
 }
 

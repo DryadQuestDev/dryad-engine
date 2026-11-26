@@ -5,8 +5,8 @@ import {
 } from '../contentVocabulary';
 import { TEXT_COLORS } from '../textTags';
 import {
-  accepts, conditionKeyword, refLabel, stringForm,
-  type DungeonIndex, type EntryInfo, type LintContext, type NameInfo, type TextScope,
+  accepts, checkRefsInText, conditionKeyword, refLabel, stringForm,
+  type DungeonIndex, type EntryInfo, type LinkPiece, type LintContext, type NameInfo, type ParamsKind, type TextScope,
 } from './refs';
 
 /**
@@ -53,6 +53,20 @@ export type JumpTarget =
   | { kind: 'anchor'; dungeon: string; name: string }
   | { kind: 'template'; dungeon: string; id: string }
   | { kind: 'room'; dungeon: string; room: string };
+
+/**
+ * An id in a text that leads somewhere, which the editor paints and opens on a click: a block of a
+ * dungeon (`block`: a scene, `&anchor`, room or `$template`), a character with a template to open
+ * (`character`), or any other entry of a data file (`entry`: an asset, an item, a record…).
+ */
+export type ContentLink = { start: number; end: number; kind: 'block' | 'character' | 'entry'; jump: JumpTarget };
+
+/** The refs the checks resolve to a block of a dungeon, and how each is described. */
+const BLOCK_REFS: Partial<Record<string, (id: string, place: AssistPlace) => HoverInfo | null>> = {
+  scene: describeScene, room: describeRoom, quest_log: describeQuestLog, template: describeTemplate,
+};
+
+const CHARACTER_REFS = new Set(['character', 'character_template', 'character_templates']);
 
 export type HoverInfo = {
   /** The id or name under the pointer. */
@@ -733,7 +747,7 @@ export function describeAt(text: string, offset: number, place: AssistPlace): Ho
       return c ? { id, kind: 'Placeholder', lines: [c.help, sourceLine(c)].filter(Boolean) as string[], examples: c.examples } : null;
     }
     case 'scene': return describeScene(id, place);
-    case 'template': return place.self.templates.has(id) ? { id, kind: 'Template', lines: ['A $template of this dungeon'], jump: { kind: 'template', dungeon: lint.dungeonId, id } } : null;
+    case 'template': return describeTemplate(id, place);
     case 'flag': {
       if (id.startsWith('_')) return null;
       const dot = id.indexOf('.');
@@ -752,27 +766,46 @@ export function describeAt(text: string, offset: number, place: AssistPlace): Ho
     case 'ref': {
       if (slot.words?.includes(id)) return null;
       const ref = slot.spec.ref;
-      if (ref === 'room') {
-        const dot = id.indexOf('.');
-        const d = dot === -1 ? lint.dungeonId : id.slice(0, dot);
-        const room = dot === -1 ? id : id.slice(dot + 1);
-        return dungeonOf(place, d)?.rooms.has(room) ? { id, kind: 'Room', lines: [`In dungeon ${d}`], jump: { kind: 'room', dungeon: d, room } } : null;
-      }
+      if (ref === 'room') return describeRoom(id, place);
       if (ref === 'dungeon') return dungeonOf(place, id) ? { id, kind: 'Dungeon', lines: [] } : null;
-      if (ref === 'quest_log') {
-        const parts = id.replace(/^\$/, '').split('.');
-        const d = parts.length === 4 ? parts[0] : lint.dungeonId;
-        const t = parts.slice(-3).join('.');
-        return dungeonOf(place, d)?.templates.has(t)
-          ? { id, kind: 'Quest log', lines: [d === lint.dungeonId ? 'A $template of this dungeon' : `A $template of ${d}`], jump: { kind: 'template', dungeon: d, id: t } }
-          : null;
-      }
+      if (ref === 'quest_log') return describeQuestLog(id, place);
       if (ref === 'flag' || ref === 'attribute') return null;
       if (ref === 'state') { const s = vocab.states.get(id); return s ? { id, kind: 'State', lines: [sourceLine(s) ?? ''].filter(Boolean) } : null; }
       return describeRef(ref, id, place, slot.spec.label);
     }
     default: return null;
   }
+}
+
+/** `room` in this dungeon, or `dungeon.room`. */
+function describeRoom(id: string, place: AssistPlace): HoverInfo | null {
+  const dot = id.indexOf('.');
+  const d = dot === -1 ? place.lint.dungeonId : id.slice(0, dot);
+  const room = dot === -1 ? id : id.slice(dot + 1);
+  return dungeonOf(place, d)?.rooms.has(room) ? { id, kind: 'Room', lines: [`In dungeon ${d}`], jump: { kind: 'room', dungeon: d, room } } : null;
+}
+
+/** `quest.goal.log` or `dungeon.quest.goal.log`, a leading `$` allowed. */
+function describeQuestLog(id: string, place: AssistPlace): HoverInfo | null {
+  const lint = place.lint;
+  const parts = id.replace(/^\$/, '').split('.');
+  const d = parts.length === 4 ? parts[0] : lint.dungeonId;
+  const t = parts.slice(-3).join('.');
+  return dungeonOf(place, d)?.templates.has(t)
+    ? { id, kind: 'Quest log', lines: [d === lint.dungeonId ? 'A $template of this dungeon' : `A $template of ${d}`], jump: { kind: 'template', dungeon: d, id: t } }
+    : null;
+}
+
+/** A `|$template|`: one of this dungeon's, or `dungeon.template` of another. */
+function describeTemplate(id: string, place: AssistPlace): HoverInfo | null {
+  const lint = place.lint;
+  if (place.self.templates.has(id)) return { id, kind: 'Template', lines: ['A $template of this dungeon'], jump: { kind: 'template', dungeon: lint.dungeonId, id } };
+  const dot = id.indexOf('.');
+  const d = dot === -1 ? null : id.slice(0, dot);
+  const t = id.slice(dot + 1);
+  return d && d !== lint.dungeonId && dungeonOf(place, d)?.templates.has(t)
+    ? { id, kind: 'Template', lines: [`A $template of ${d}`], jump: { kind: 'template', dungeon: d, id: t } }
+    : null;
 }
 
 function describeRef(ref: string, id: string, place: AssistPlace, label?: string): HoverInfo | null {
@@ -790,6 +823,32 @@ function describeRef(ref: string, id: string, place: AssistPlace, label?: string
     id, kind: label ?? refLabel(ref), name: info?.name, image: info?.image, lines,
     ...(jumpable ? { jump: { kind: 'entity', ref: entityRef, id: entityId } as JumpTarget } : {}),
   };
+}
+
+/** How each mode's text is read by the checks; null for the modes that hold no scene values. */
+const MODE_PARAMS: Record<AssistMode, ParamsKind | 'content' | null> = {
+  header: 'header', choice: 'choice', prose: 'content', content: 'content', actions: null, condition: null,
+};
+
+/**
+ * Every id in `text` that resolves and can be opened: scene ids and `&anchors` wherever a value is
+ * described as `scene` (`{scene}`, `{choices}`, or any registered action whose `value` names
+ * `'scene'`), rooms, `$templates` and quest logs, speaker tags, and every data-file id a value or
+ * a `[[lore]]` link names.
+ */
+export function contentLinksIn(text: string, place: AssistPlace): ContentLink[] {
+  const params = MODE_PARAMS[place.mode];
+  if (!params || (params !== 'content' && !text.includes('{'))) return [];
+  const pieces: LinkPiece[] = [];
+  checkRefsInText(text, params === 'content' ? null : params, { ...place.scope, prose: place.mode === 'prose' }, place.lint, place.self, pieces);
+  const out: ContentLink[] = [];
+  for (const p of pieces) {
+    const block = BLOCK_REFS[p.ref];
+    const jump = (block ? block(p.text, place) : describeRef(p.ref, p.text, place))?.jump;
+    if (jump) out.push({ start: p.start, end: p.start + p.text.length, kind: block ? 'block' : CHARACTER_REFS.has(p.ref) ? 'character' : 'entry', jump });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out.filter((l, i) => i === 0 || l.start >= out[i - 1].end);
 }
 
 function describeScene(v: string, place: AssistPlace): HoverInfo | null {

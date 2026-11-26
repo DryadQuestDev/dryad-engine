@@ -1,19 +1,66 @@
-import { ref, Ref, computed, nextTick, toRaw, reactive, type ComputedRef } from "vue";
+import { ref, Ref, computed, nextTick, toRaw, reactive, shallowRef, type ComputedRef } from "vue";
 import { reportDevProblem } from '../utils/devProblems';
 import { devLogOn, devLogParagraph } from '../utils/devLog';
+import { markRead, skipReadOn } from '../utils/devRead';
 import gsap from 'gsap';
 
 import { DungeonData } from "../core/dungeon/dungeonData";
 import { Skip } from "../../utility/save-system";
-import { nextCheckpointSlot } from "../../services/devCheckpoints";
+import { claimSceneStart, nextCheckpointSlot, sceneKeyOf } from "../../services/devCheckpoints";
 export type DungeonLine = {
   id: string;
   val: string;
   params?: Record<string, any>;
   anchor?: string;
+  /** Where the paragraph's own text can lead, written by the content parser. */
+  links?: ContentLink[];
+  /** The quest logs the line's text adds, written by the content parser. */
+  quests?: ContentQuest[];
+  /** The `{flag: "…"}` specs the line's text runs, as written, recorded by the content parser. */
+  flags?: string[];
+  /** The names of the actions the line's text runs (`attr`, `arousal`…), recorded by the content parser. */
+  actions?: string[];
 }
 
 export type ChoiceType = 'encounter' | 'text' | 'scene';
+
+/** A room as a travel map, a room bar or a script sees it. It can be read for any dungeon, loaded or not. */
+export type RoomInfo = {
+  id: string;
+  dungeonId: string;
+  /** `dungeon_id.room_id`: what `game.enter()` and a character's location take. */
+  key: string;
+  /** The room's name, or its id when it has none. */
+  name: string;
+  image: string;
+  x: number;
+  y: number;
+  /** Keys of the rooms this room's travel map spot leads to. Empty for a room the player can stand in. */
+  leadsTo: string[];
+  /** Its `if` holds: the room exists for the player. */
+  shown: boolean;
+  /** Its `active` holds: the room can be entered. */
+  open: boolean;
+  /** Its `active_hint`: why it is shut. */
+  hint: string;
+  visited: boolean;
+  /** The player is standing in it. */
+  current: boolean;
+  /** False for a room id nothing defines (a travel_to entry that points nowhere). */
+  exists: boolean;
+};
+
+/** A spot of a travel map: a room, and the rooms listed under it when it leads to others. */
+export type TravelSpot = {
+  room: RoomInfo;
+  /** The rooms the spot leads to, hidden ones left out. Empty: picking the spot enters `room`. */
+  rooms: RoomInfo[];
+  /** The player is in this spot's room, or in one of the rooms it leads to. */
+  current: boolean;
+};
+
+/** Where a character is: read from its `location` trait (`dungeon_id.room_id`, optionally `@slot`). */
+export type CharacterLocation = { dungeonId: string; roomId: string; key: string; slot: string };
 
 /**
  * Where a choice on screen comes from: the paragraph's `~` branches or `>` inline choices, an
@@ -61,7 +108,7 @@ import { Choice } from "../core/content/choice";
 import { Character } from "../core/character/character";
 import { AssetObject } from "../../schemas/assetSchema";
 import { gameLogger } from "../utils/logger";
-import { warmImages } from "../utils/assetPreloader";
+import { warmImages, preloadCharacterAssets } from "../utils/assetPreloader";
 import { CharacterSceneSlotObject } from "../../schemas/characterSceneSlotSchema";
 import { DungeonRoomObject } from "../../schemas/dungeonRoomSchema";
 import { DungeonEncounterObject } from "../../schemas/dungeonEncounterSchema";
@@ -70,6 +117,10 @@ import { DungeonConfigParsed } from "../../editor/editor";
 import { RAW_FLASH_PRESETS, RAW_GRADE_PRESETS } from '../../utility/sceneGradePresets';
 import { AMBIENT_KINDS, ONE_SHOT_ANIMS } from '../../utility/contentVocabulary';
 import type { OpsSpecOp } from "./logicSystem";
+import { leadsElsewhere, listedRoomIds, travelTargets } from "../../shared/utils/travelRooms";
+import type { ContentLink, ContentQuest } from "../../utility/contentLinks";
+import { ContentGraph, type MarkHit } from "./contentGraph";
+import type { MarkObject } from "../../schemas/markSchema";
 
 // Scene ids are dot-separated and choice ids end in `*N`, so both are full of
 // regex metacharacters. Without escaping, every `.` is a wildcard.
@@ -184,6 +235,9 @@ export type SceneGrade = {
   vignette: number;
   rays: number;
   rays_angle: number;
+  // Kaleidoscope: rainbow wedges fanning from the upper middle, laid over the backgrounds in colour
+  // blend so the plate keeps its light and detail and only its hues turn to a spectrum.
+  prism: number;
   // How much of the grade characters take, 0-1. Actors read better a little lighter than the plate
   // behind them — still part of the scene, but their faces stay legible.
   actor_strength: number;
@@ -210,7 +264,7 @@ export const IDENTITY_GRADE: SceneGrade = {
   sky_top_r: 128, sky_top_g: 128, sky_top_b: 128,
   sky_mid_r: 128, sky_mid_g: 128, sky_mid_b: 128,
   sky_bottom_r: 128, sky_bottom_g: 128, sky_bottom_b: 128,
-  sky_amount: 0, vignette: 0, rays: 0, rays_angle: 30, actor_strength: 0.5,
+  sky_amount: 0, vignette: 0, rays: 0, rays_angle: 30, prism: 0, actor_strength: 0.5,
 };
 
 /** Fill every field a preset leaves out from the identity, so every grade can tween to every other. */
@@ -247,12 +301,12 @@ export function actorGrade(g: SceneGrade): SceneGrade {
 /** Daylight — nothing to render. A colour is ignored while its amount is 0. */
 export function isIdentityGrade(g: SceneGrade): boolean {
   return g.brightness === 1 && g.saturate === 1 && g.contrast === 1 && g.hue === 0 && g.tint_amount === 0
-    && !g.shadow_amount && !g.highlight_amount && !g.sky_amount && !g.vignette && !g.rays;
+    && !g.shadow_amount && !g.highlight_amount && !g.sky_amount && !g.vignette && !g.rays && !g.prism;
 }
 
-/** True while any of the background-only light layers (sky, vignette, rays) has something to draw. */
+/** True while any of the background-only light layers (sky, vignette, rays, prism) has something to draw. */
 export function hasSceneLight(g: SceneGrade): boolean {
-  return !!(g.sky_amount || g.vignette || g.rays);
+  return !!(g.sky_amount || g.vignette || g.rays || g.prism);
 }
 
 /**
@@ -402,6 +456,9 @@ export type ScenePlayOptions = {
   root?: boolean;
 }
 
+/** One click's delayed actions while they run: whether a window held the flow, and whether it already let go. */
+export type FlowBatch = { held: boolean; released: boolean; instant: boolean; outer: FlowBatch | null };
+
 // Snapshot of the live scene machinery, used to interrupt and later resume a scene
 // (e.g. a battle plugin playing cutaway scenes mid-fight). Restoring never replays
 // the paragraph — it puts the stored presentation state back as-is.
@@ -448,16 +505,22 @@ export class DungeonSystem {
   @Skip()
   public screenPicture: ComputedRef<{ src: string; width: number; height: number; sized: boolean } | null> = computed(() => {
     const dungeon = this.currentDungeon.value;
-    if (!dungeon || dungeon.dungeon_type !== 'screen') return null;
+    if (!dungeon || !dungeon.isScreenLike) return null;
     // Not this.currentRoom: it throws while currentRoomId still names the room of the dungeon just left.
     const room = this.currentRoomId.value ? dungeon.rooms.get(this.currentRoomId.value) : undefined;
+    // A travel dungeon's image is the map of the whole place, never a room's picture.
+    if (dungeon.dungeon_type === 'travel' && !room?.image) {
+      return { src: '', width: 1920, height: 1080, sized: true };
+    }
     if (!room?.image || room.image === dungeon.image) {
       return { src: dungeon.image, width: dungeon.widthBackground, height: dungeon.heightBackground, sized: true };
     }
     const size = this.screenPictureSizes.get(room.image);
     const scale = dungeon.image_scaling || 1;
-    return size
-      ? { src: room.image, width: size.width * scale, height: size.height * scale, sized: true }
+    if (size) return { src: room.image, width: size.width * scale, height: size.height * scale, sized: true };
+    // Not yet measured. A travel room's picture has nothing to do with the map's size.
+    return dungeon.dungeon_type === 'travel'
+      ? { src: room.image, width: 1920, height: 1080, sized: false }
       : { src: room.image, width: dungeon.widthBackground, height: dungeon.heightBackground, sized: false };
   });
 
@@ -960,6 +1023,13 @@ export class DungeonSystem {
   @Skip()
   public gradeActive: Ref<boolean> = ref(false);
 
+  // Ids of staged `bg` assets that are fully on screen: entered, opaque, not leaving. While any is,
+  // Exploration hides the map beneath. It draws nothing the player can see, but its layers still
+  // hold compositor tile memory, and on phones that pushes a busy scene over the cap (actors blink).
+  // Presentation only — BackgroundAsset owns it.
+  @Skip()
+  public coveringBackdrops: Ref<Set<string>> = ref(new Set());
+
   // One-shot animations are events, not state: nothing here is saved, so loading a save can never
   // replay a lunge. Actor requests are keyed by character id and consumed by that actor's slot.
   @Skip()
@@ -973,7 +1043,29 @@ export class DungeonSystem {
   @Skip()
   private fxSeq = 0;
 
-  /** Play a one-shot animation on a staged actor: lunge, recoil, hop, shake, shiver, nod, bounce, flash. */
+  // `move = blink` on a slot move ("cheshyra->pos5(move = blink)"): how the NEXT move plays. Like the
+  // one-shots it is an event, never saved; the slot takes it when its position changes.
+  @Skip()
+  private actorMoveStyles: Record<string, string> = {};
+
+  /** The move style queued for this actor's next slot change, removed as it is read. */
+  public takeActorMoveStyle(charId: string): string | undefined {
+    const style = this.actorMoveStyles[charId];
+    delete this.actorMoveStyles[charId];
+    return style;
+  }
+
+  /** Strip `move` from actor props (it is never saved) and return the style it names. */
+  private takeMoveProp(charId: string, props: Record<string, any> | undefined): string | undefined {
+    if (!props || props.move === undefined) return undefined;
+    const style = String(props.move);
+    delete props.move;
+    if (style === 'blink') return style;
+    gameLogger.warn(`[actor] Unknown move "${style}" for "${charId}". Valid: blink`);
+    return undefined;
+  }
+
+  /** Play a one-shot animation on a staged actor (ONE_SHOT_ANIMS: lunge, recoil, hop, tumble, flicker…). */
   public playActorAnim(charId: string, anim: string, opts: { duration?: number; intensity?: number; facing?: string } = {}): void {
     if (!ONE_SHOT_ANIMS.includes(anim)) {
       gameLogger.warn(`[animate] Unknown animation "${anim}" for "${charId}". Valid: ${ONE_SHOT_ANIMS.join(', ')}`);
@@ -1093,7 +1185,7 @@ export class DungeonSystem {
 
       // Explicit fields override the preset.
       for (const key of ['brightness', 'saturate', 'contrast', 'hue', 'tint_amount', 'shadow_amount',
-        'highlight_amount', 'sky_amount', 'vignette', 'rays', 'rays_angle', 'actor_strength'] as const) {
+        'highlight_amount', 'sky_amount', 'vignette', 'rays', 'rays_angle', 'prism', 'actor_strength'] as const) {
         if (typeof raw[key] === 'number') grade[key] = raw[key];
       }
       // Hex colours: `tint` fills r/g/b, the others fill <name>_r/_g/_b.
@@ -1146,6 +1238,8 @@ export class DungeonSystem {
       gameLogger.warn(`Dungeon ${dungeonId} is already loading or loaded.`);
       return;
     }
+    // Every dungeon's lines are in by the time the first dungeon is built: read marks and talk events once.
+    this.contentGraph.build();
     const dungeonFabric = new DungeonFabric();
     this.currentDungeon.value = dungeonFabric.createDungeon(dungeonId);
 
@@ -1167,6 +1261,9 @@ export class DungeonSystem {
   // events
   public currentSceneId: Ref<string | null> = ref(null);
   public currentSceneIdAnimated: Ref<string | null> = ref(null);
+  /** Dev "Skip read": the paragraph on screen when the dialogue box should advance it by itself. */
+  @Skip()
+  public skipReadSceneId: Ref<string | null> = ref(null);
   public talkingCharacterId: Ref<string | null> = ref(null);
   public sceneSlots: Ref<SceneSlot[]> = ref([]);
   // Characters listed in the scene's actor panel without being staged as art — someone present in
@@ -1180,10 +1277,16 @@ export class DungeonSystem {
   // Graceful scene exit: while true the dialogue is fading out (.overlay-closing) and
   // actors are playing their exit animations; the real teardown runs when it clears.
   @Skip()
-  public isSceneClosing: Ref<boolean> = ref(false);
+  public isEventClosing: Ref<boolean> = ref(false);
   @Skip()
-  private sceneCloseTimeout: number | null = null;
-  private static readonly SCENE_CLOSE_MS = 400;
+  private eventCloseTimeout: number | null = null;
+  /** exitEvent already fired event_exit_before for the event now closing, so resetEvent must not fire it again. */
+  @Skip()
+  private eventExitAnnounced = false;
+  /** A replay closed: both exit emitters already fired for the event still on stage, so the next reset skips them. */
+  @Skip()
+  private eventAlreadyEnded = false;
+  private static readonly EVENT_CLOSE_MS = 400;
 
 
   // Slot templates storage (defined slots that can be referenced by id)
@@ -1227,6 +1330,55 @@ export class DungeonSystem {
   /** Record the branch to resume into after a delayed branch action completes. */
   public noteBranchResume(target: string): void {
     this.pendingResume = { fromSceneId: this.currentSceneId.value, target };
+  }
+
+  // The moves ({scene}, {enter}…) of a click whose window holds the flow, played by resumeFlow.
+  // Saved on purpose — the reward popup or an exchange can be open in a save, and reopens on load.
+  public flowHold: { fromSceneId: string | null; actions: Record<string, any> } | null = null;
+
+  /** The click whose delayed actions are running now (resolveActions); a hold there keeps its moves. */
+  @Skip()
+  private flowBatch: FlowBatch | null = null;
+
+  public beginFlowBatch(): FlowBatch {
+    const batch: FlowBatch = { held: false, released: false, instant: false, outer: this.flowBatch };
+    this.flowBatch = batch;
+    return batch;
+  }
+
+  public endFlowBatch(batch: FlowBatch): void {
+    if (this.flowBatch === batch) this.flowBatch = batch.outer;
+  }
+
+  /**
+   * Called by a delayed action that opens a window the player must close (rewards, an exchange, a
+   * mini-game): the story stays on the paragraph until resumeFlow, and the moves clicked with it wait.
+   */
+  public holdFlow(): void {
+    if (this.flowBatch) {
+      this.flowBatch.held = true;
+      this.flowBatch.released = false;
+      return;
+    }
+    this.flowHold = { fromSceneId: this.currentSceneId.value, actions: {} };
+  }
+
+  /** The window that called holdFlow closed: play the moves it held, or the next paragraph. */
+  public resumeFlow(instant: boolean = false): void {
+    // Still inside the click that held (a refusal before the window opened): that click goes on
+    // by itself once its other actions return.
+    if (this.flowBatch?.held) {
+      this.flowBatch.released = true;
+      this.flowBatch.instant = instant;
+      return;
+    }
+    const hold = this.flowHold;
+    this.flowHold = null;
+    if (hold && hold.fromSceneId === this.currentSceneId.value && Object.keys(hold.actions).length) {
+      this.game.logicSystem.dispatchHeldActions(hold.actions);
+      return;
+    }
+    this.nextScene(instant);
   }
 
   public cachedText: Ref<string | null> = ref("");
@@ -1324,7 +1476,8 @@ export class DungeonSystem {
       // case 1a: anchor without dungeon: &my_anchor
       if (parts.length == 1) {
         anchor = value.slice(1);
-        dungeonId = this.activeDungeonId.value!;
+        // A room-object choice (`!hug{scene: "&x"}`) fires between scenes, when activeDungeonId is null.
+        dungeonId = (this.activeDungeonId.value || this.currentDungeonId.value)!;
         // case 1b: anchor with dungeon: &my_dungeon.my_anchor
       } else if (parts.length == 2) {
         anchor = parts[1];
@@ -1416,11 +1569,16 @@ export class DungeonSystem {
     this.cancelPathMovement();
 
     if (!sceneId) {
-      this.exitScene();
+      this.exitEvent();
       return;
     }
 
-    // A new scene supersedes any in-flight graceful exit — it replaces the old outright.
+    // A new scene supersedes any in-flight graceful exit — it replaces the old outright. That exit was
+    // announced and its cast already sent off, so the closed event still gets its event_exit_after.
+    if (this.eventCloseTimeout !== null && this.eventExitAnnounced) {
+      this.game.trigger('event_exit_after', this.currentSceneId.value ?? '');
+    }
+    this.eventAlreadyEnded = false;
     this.cancelPendingExit();
 
     // options.root=false plays the scene as a cutaway: no root-scene staging (default
@@ -1429,7 +1587,16 @@ export class DungeonSystem {
     let isRootScene = options?.root ?? this.isRootScene.value;
     //console.warn("isRootScene", isRootScene);
 
+    // The paragraph this one is reached from. A replayed checkpoint restores its own id here, so a
+    // replay never reads as coming from another scene.
+    const cameFrom = this.currentSceneId.value;
+    const cameFromDungeon = this.activeDungeonId.value;
+
     this.isChoices = 0;
+    // The previous paragraph's delayed actions must not leak into this one: its text runs actions
+    // before they are recomputed below, and {choices} builds its menu through createChoices, which
+    // would otherwise turn the old {battle} / {fish} back into this paragraph's Continue.
+    this.delayedActionObject = {};
     this.cachedFlashArray.value = [];
 
 
@@ -1543,6 +1710,7 @@ export class DungeonSystem {
     }
 
     if (devLogOn) devLogParagraph(sceneId, dungeonUsedId, skipped ? null : talk.id, skipped ? '' : output);
+    const readBefore = !skipped && this.game.isDevMode() && markRead(dungeonUsedId, line.val);
 
     if (isRootScene) {
 
@@ -1601,7 +1769,14 @@ export class DungeonSystem {
     // so Replay paragraph and Back one paragraph can reload and replay it once on clean state.
     // Fire-and-forget — save(game) serializes synchronously here before any await, so no mutation race.
     if (this.game.isDevMode()) {
-      this.game.saveGame(nextCheckpointSlot(this.game.coreSystem.gameId), { hidden: true, noNotification: true, forceSave: true });
+      const gameId = this.game.coreSystem.gameId;
+      const saveOptions = { hidden: true, noNotification: true, forceSave: true };
+      this.game.saveGame(nextCheckpointSlot(gameId), saveOptions);
+      // A paragraph opening an event, or reached from another scene, starts its scene: Replay scene comes back here.
+      const scene = sceneKeyOf(dungeonUsedId, sceneId);
+      if (!cameFrom || !cameFromDungeon || sceneKeyOf(cameFromDungeon, cameFrom) !== scene) {
+        this.game.saveGame(claimSceneStart(gameId, scene), saveOptions);
+      }
     }
 
     // execute actions
@@ -1634,6 +1809,8 @@ export class DungeonSystem {
     this.delayedActionObject = this.game.logicSystem.getDelayedActions(actions);
     //console.log("delayedActionObject is set to: ", this.delayedActionObject);
     this.reloadActionObject = this.game.logicSystem.getReloadActions(actions);
+    // A delayed action (a battle, a shop) is the reader's to start, as a menu is.
+    this.skipReadSceneId.value = readBefore && !Object.keys(this.delayedActionObject).length && skipReadOn() ? sceneId : null;
 
     // When the paragraphs right after this one are skipped and one of them carries a menu, the
     // reader steps onto it now: its menu replaces "continue" under this text, instead of after a
@@ -1726,14 +1903,28 @@ export class DungeonSystem {
     }
   }
 
-  public resetScene() {
+  public resetEvent() {
+    // Every teardown of an event comes through here, except a replay closing (exitEvent handles that
+    // itself). exitEvent announces its own exit, where a listener may still cancel it; anything else that
+    // tears an event down, such as an {enter} from inside it, announces it now, before the engine clears
+    // anything. A listener cannot stop this teardown. No event is open when the id is only Dev Play
+    // from here's stand-in (holdRoomEvents), or when a replay already closed it.
+    const endingSceneId = this.currentSceneId.value;
+    const announced = this.eventExitAnnounced;
+    const closing = !!endingSceneId && !this.eventAlreadyEnded && !this.holdRoomEvents;
+    this.eventExitAnnounced = false;
+    this.eventAlreadyEnded = false;
+    if (closing && !announced) {
+      this.game.trigger('event_exit_before', false);
+    }
+
     // A direct reset supersedes any in-flight graceful exit — never tear down twice.
     this.cancelPendingExit();
     // The book reader is scene-hosted — leaving the scene closes the book.
     if (this.game.coreSystem.getState('reading_book')) {
       this.game.coreSystem.setState('reading_book', null);
     }
-    // Read before currentSceneId is cleared below. enterRoom calls resetScene on every step
+    // Read before currentSceneId is cleared below. enterRoom calls resetEvent on every step
     // of map movement, so ambience started outside a scene must survive an unscened reset.
     const hadScene = !!this.currentSceneId.value;
     this.talkingCharacterId.value = null;
@@ -1743,12 +1934,15 @@ export class DungeonSystem {
     this.cachedFlashArray.value = [];
     this.delayedActionObject = {};
     this.reloadActionObject = {};
+    this.flowHold = null;
     this.activeDungeonId.value = null;
     this.activeRoomId.value = null;
     this.eventChoices.value = null;
     // Keep actors that are mid-exit: their identity-based removal timers splice them
     // out when the exit animation finishes (the actor layer stays mounted for them).
-    this.sceneSlots.value = this.sceneSlots.value.filter(s => s.isRemoving);
+    // The people of the room stay where they stand: a scene ending must not blink them out and in.
+    const residents = new Set(this.residentPlan().map(r => r.char));
+    this.sceneSlots.value = this.sceneSlots.value.filter(s => s.isRemoving || residents.has(s.char));
     this.panelActors.value = [];
     // Assets go all at once, so kill their pending timers too: a timer surviving the wipe
     // would fire against the next scene's array and delete a backdrop that re-used the id.
@@ -1778,7 +1972,12 @@ export class DungeonSystem {
 
     this.isRootScene.value = true;
     //console.warn("setting isRootScene to true", this.isRootScene.value);
-    this.game.trigger('event_end');
+    // Every exit announced, and not cancelled, gets its after: exitEvent with no event open included,
+    // which used to run every cleanup listener as well (a battle started from a map encounter ends so).
+    if (closing || announced) {
+      this.game.trigger('event_exit_after', endingSceneId ?? '');
+    }
+    this.game.trigger('event_idle');
   }
 
   /**
@@ -1848,8 +2047,8 @@ export class DungeonSystem {
 
   /**
    * Restore a captured scene context WITHOUT replaying the paragraph — no actions
-   * re-run, no enter animations. Safe to call synchronously from an `event_end`
-   * listener: currentSceneId is set back before `exitScene` reaches `triggerEvent`,
+   * re-run, no enter animations. Safe to call synchronously from an `event_idle`
+   * listener: currentSceneId is set back before `exitEvent` reaches `triggerEvent`,
    * so no room event can fire in the gap.
    */
   public restoreSceneContext(ctx: SceneContext): void {
@@ -2126,6 +2325,8 @@ export class DungeonSystem {
 
 
     this.takeOneShotProps(slot.char!, slot as any);
+    // A fresh stage enters by its own animation; `move` only shapes a move between slots.
+    this.takeMoveProp(slot.char!, slot as any);
 
     // Check if character already exists in scene
     const existingSlot = this.findSlotByChar(slot.char);
@@ -2225,6 +2426,10 @@ export class DungeonSystem {
     this.cancelScheduledRemoval(existingSlot);
 
     this.takeOneShotProps(charId, updates);
+    const moveStyle = this.takeMoveProp(charId, updates);
+    if (moveStyle && ['x', 'y', 'scale'].some(k => updates[k] !== undefined && updates[k] !== (existingSlot as any)[k])) {
+      this.actorMoveStyles[charId] = moveStyle;
+    }
 
     // Update properties directly on the existing reactive object
     this.resolveInheritedAnimations(updates, existingSlot, charId);
@@ -2256,7 +2461,11 @@ export class DungeonSystem {
 
     // Prepare new slot data (template + inline properties)
     this.takeOneShotProps(charId, inlineProps);
+    const moveStyle = this.takeMoveProp(charId, inlineProps);
     const newSlotData = { ...targetTemplate, ...inlineProps };
+    // Queued only when the actor really changes place, or it would fire on some later move.
+    const moves = ['x', 'y', 'scale'].some(k => (newSlotData as any)[k] !== undefined && (newSlotData as any)[k] !== (existingSlot as any)[k]);
+    if (moveStyle && moves) this.actorMoveStyles[charId] = moveStyle;
     this.resolveInheritedAnimations(newSlotData, existingSlot, charId);
 
     // Strip enter animations to avoid playing them during slot change
@@ -2293,69 +2502,78 @@ export class DungeonSystem {
   }
 
 
-  public exitScene(skipEvents: boolean = false, instant: boolean = false) {
+  public exitEvent(skipEvents: boolean = false, instant: boolean = false) {
     if (this.game.getState('replay_mode')) {
       // A replayed scene still ends for the scripts that tidy up after a scene (poses, fluids,
       // scene-only looks), or the next replay opens on what this one left. The flow goes back to the gallery.
-      this.game.trigger('scene_exit_before', skipEvents);
+      this.game.trigger('event_exit_before', skipEvents);
+      // A replay closes without resetEvent, so the cleanup event fires here instead, with the stage still
+      // up. The next replay's reset must not announce this event a second time.
+      this.game.trigger('event_exit_after', this.currentSceneId.value ?? '');
+      this.eventAlreadyEnded = true;
       this.game.setState('progression_state', 'gallery');
       this.game.setState('gallery_tab', 'scenes');
       return;
     }
 
     // Cancellable: a listener can veto the exit entirely.
-    if (!this.game.trigger('scene_exit_before', skipEvents)) {
+    if (!this.game.trigger('event_exit_before', skipEvents)) {
       return;
     }
 
-    if (this.isSceneClosing.value) {
+    if (this.isEventClosing.value) {
       if (!instant) {
         return; // an exit is already closing — swallow repeat clicks
       }
       this.cancelPendingExit(); // instant caller (e.g. battle teardown) takes over
     }
+    // Set after the takeover above, which clears it: resetEvent reads it to skip a second announcement.
+    this.eventExitAnnounced = true;
 
     // Finish right away when there's no visible dialogue to close, or in exploration —
     // map dialogue <-> scene dialogue switches must be instant; the graceful close is
     // for custom game states (battle cutaways) where the layer disappears entirely.
     // Actors still leave with their exit animations: they start now, survive
-    // resetScene's wipe (isRemoving slots are kept), and their timers clean them up.
+    // resetEvent's wipe (isRemoving slots are kept), and their timers clean them up.
     if (instant || !this.currentSceneId.value || this.game.getState('game_state') === 'exploration') {
       if (!instant) {
+        const residents = new Set(this.residentPlan().map(r => r.char));
         for (const slot of [...this.sceneSlots.value]) {
-          if (!slot.isRemoving && slot.char) this.removeActorFromScene(slot.char);
+          if (!slot.isRemoving && slot.char && !residents.has(slot.char)) this.removeActorFromScene(slot.char);
         }
       }
-      this.finishExitScene(skipEvents);
+      this.finishExitEvent(skipEvents);
       return;
     }
 
     // Graceful close: the dialogue fades out (.overlay-closing) while actors leave
     // with their slot exit animations; the actual teardown runs after the window.
-    this.isSceneClosing.value = true;
+    this.isEventClosing.value = true;
     for (const slot of [...this.sceneSlots.value]) {
       if (!slot.isRemoving && slot.char) this.removeActorFromScene(slot.char);
     }
-    this.sceneCloseTimeout = setTimeout(() => {
-      this.sceneCloseTimeout = null;
-      this.isSceneClosing.value = false;
-      this.finishExitScene(skipEvents);
-    }, DungeonSystem.SCENE_CLOSE_MS) as unknown as number;
+    this.eventCloseTimeout = setTimeout(() => {
+      this.eventCloseTimeout = null;
+      this.isEventClosing.value = false;
+      this.finishExitEvent(skipEvents);
+    }, DungeonSystem.EVENT_CLOSE_MS) as unknown as number;
   }
 
   /** Abort a pending graceful scene exit (a new scene or a direct reset superseded it). */
   private cancelPendingExit(): void {
-    if (this.sceneCloseTimeout !== null) {
-      clearTimeout(this.sceneCloseTimeout);
-      this.sceneCloseTimeout = null;
+    if (this.eventCloseTimeout !== null) {
+      clearTimeout(this.eventCloseTimeout);
+      this.eventCloseTimeout = null;
     }
-    this.isSceneClosing.value = false;
+    this.isEventClosing.value = false;
+    // The announced exit is called off, so whatever ends the scene later announces it afresh.
+    this.eventExitAnnounced = false;
   }
 
-  private finishExitScene(skipEvents: boolean): void {
+  private finishExitEvent(skipEvents: boolean): void {
     gameLogger.info('[exit] Exited scene');
 
-    this.resetScene();
+    this.resetEvent();
 
     // The scroll may have drifted while the scene was up (hide_map rebuilding the
     // container, mid-scene teleports) — bring the camera back to the selected
@@ -2926,11 +3144,12 @@ export class DungeonSystem {
    * regrow) are untouched. Called by time-system plugins (turn_system does, one
    * line on `turn_advanced`); the engine never calls this on its own.
    */
-  public tickCollectables(turns: number): void {
+  public tickCollectables(turns: number, include?: (dungeonId: string) => boolean): void {
     if (!Number.isFinite(turns) || turns <= 0) {
       return;
     }
-    for (const data of this.dungeonDatas.value.values()) {
+    for (const [dungeonId, data] of this.dungeonDatas.value) {
+      if (include && !include(dungeonId)) continue;
       for (const [encounterId, remaining] of data.collectedEncounters) {
         if (remaining <= 0) continue;
         const next = remaining - turns;
@@ -3139,6 +3358,7 @@ export class DungeonSystem {
       this.dungeonDatas.value.set(id, new DungeonData());
     }
     this.dungeonLines.set(id, linesMap);
+    this.resetMarks();
     this.dungeonRooms.set(id, roomsMap);
     this.dungeonEncounters.set(id, encountersMap);
     const registry = this.game.coreSystem.dataRegistry;
@@ -3146,6 +3366,17 @@ export class DungeonSystem {
     registry.set(`dungeons/${id}/rooms`, roomsMap);
     registry.set(`dungeons/${id}/encounters`, encountersMap);
     gameLogger.info(`[shadow] Dungeon "${id}" materialized (${linesMap.size} lines, ${roomsMap.size} rooms, ${encountersMap.size} encounters).`);
+  }
+
+  /** Every line whose id starts with `prefix`, in every loaded dungeon, in the order the files hold them. */
+  public findLineIds(prefix: string): { dungeonId: string; id: string }[] {
+    const found: { dungeonId: string; id: string }[] = [];
+    for (const [dungeonId, lines] of this.dungeonLines) {
+      for (const id of lines.keys()) {
+        if (id.startsWith(prefix)) found.push({ dungeonId, id });
+      }
+    }
+    return found;
   }
 
   // ignore types
@@ -3273,7 +3504,9 @@ export class DungeonSystem {
     }
     else {
       flagId = id;
-      if (this.activeDungeonId.value) {
+      if (this.flagScope) {
+        dungeonId = this.flagScope;
+      } else if (this.activeDungeonId.value) {
         dungeonId = this.activeDungeonId.value;
       } else {
         dungeonId = this.currentDungeonId.value || "";
@@ -3312,13 +3545,13 @@ export class DungeonSystem {
   public moveSubscription: Subscription;
 
 
-  public enter(val: string) {
+  /** Moves the player to a room (`room_id`, or `dungeon_id.room_id`). False when the move was refused. */
+  public enter(val: string): boolean {
     let parts = val.split(".");
     if (parts.length == 2) {
-      this.enterDungeon(parts[0], parts[1]);
-    } else {
-      this.enterRoom(val);
+      return this.enterDungeon(parts[0], parts[1]);
     }
+    return !!this.enterRoom(val);
   }
 
   /**
@@ -3338,9 +3571,26 @@ export class DungeonSystem {
     for (const encounter of dungeon.encounters.values()) {
       images.push(encounter.image);
     }
-    const pictures = dungeon.dungeon_type === 'screen'
+    // A screen dungeon's pictures are few and all needed. A travel dungeon can hold a whole town: only
+    // the room being entered is waited for, the rest warm up behind it.
+    const roomPictures = dungeon.isScreenLike
       ? [...new Set([...dungeon.rooms.values()].map((room) => room.image).filter(Boolean))]
       : [];
+    const entryPicture = this.currentRoomId.value ? dungeon.rooms.get(this.currentRoomId.value)?.image : '';
+    const pictures = dungeon.dungeon_type === 'travel' ? roomPictures.filter((url) => url === entryPicture) : roomPictures;
+    if (dungeon.dungeon_type === 'travel') {
+      // Warmed behind the entry. Their sizes come with the parsed content; one that is missing there
+      // (a parsed file from before sizes were recorded) is measured here, or its room would be drawn
+      // at a guessed size for a frame on the first visit. The people who live in the dungeon are
+      // warmed too, so nobody pops in late the first time they are met.
+      const rest = roomPictures.filter((url) => url !== entryPicture);
+      void warmImages(rest);
+      for (const url of rest) {
+        if (this.screenPictureSizes.has(url)) continue;
+        getImageDimensions(url).then((size) => { this.screenPictureSizes.set(url, size); }).catch(() => { });
+      }
+      for (const character of this.getCharactersInDungeon(dungeon.id)) preloadCharacterAssets(character);
+    }
     images.push(...pictures);
     const unsized = pictures.filter((url) => !this.screenPictureSizes.has(url));
 
@@ -3396,7 +3646,7 @@ export class DungeonSystem {
    */
   public syncAmbience(): void {
     // Not this.currentRoom: a scene's {enter} into another dungeon reaches here through enterRoom's
-    // resetScene while currentRoomId still names the room left behind, and that computed throws on
+    // resetEvent while currentRoomId still names the room left behind, and that computed throws on
     // a room the new dungeon lacks — aborting the entry half-way (new dungeon, old room). The room
     // sounds are picked up by enterRoom's own sync once the room is set.
     const room = this.currentRoomId.value ? this.currentDungeon.value?.rooms.get(this.currentRoomId.value) : undefined;
@@ -3411,33 +3661,43 @@ export class DungeonSystem {
   @Skip()
   private entryFrom: { roomId: string; dungeonId: string } | null = null;
 
+  // Set by enterDungeon for the one enterRoom call it makes: the room's lock and its room_enter_before
+  // listeners were already asked, before the dungeon was switched.
+  @Skip()
+  private entryCleared = false;
+
   // ignore types
-  public enterDungeon(dungeonId: string, roomId: string) {
+  public enterDungeon(dungeonId: string, roomId: string): boolean {
     //this.setGameState('Exploration');
 
-    if (this.isMovementBlocked()) return;
+    if (this.isMovementBlocked()) return false;
 
     if (this.currentDungeonId.value === dungeonId) {
-      this.enterRoom(roomId);
-      return;
+      return !!this.enterRoom(roomId);
     }
 
-    // Key pre-gate for cross-dungeon entry: the target room's lock must refuse HERE, before any
-    // dungeon state mutates — enterRoom's own gate would fire after the dungeon switch and leave
-    // a half-entered dungeon (no valid current room, bricked saves). Scene-driven entries bypass
-    // locks, same as enterRoom.
+    const led = this.followEmptyRoom(dungeonId, roomId);
+    if (led !== null) return led;
+
+    // Everything that can refuse a cross-dungeon entry is asked HERE, before any dungeon state
+    // mutates: the room's key, its `active` lock, and the room_enter_before listeners. Asked from
+    // enterRoom they would fire after the dungeon switch and leave a half-entered dungeon (no valid
+    // current room, bricked saves). Scene-driven entries bypass locks, same as enterRoom.
     const targetRoomObject = this.dungeonRooms.get(dungeonId)?.get(roomId);
     if (targetRoomObject?.key && this.currentSceneId.value == null) {
       if (!this.tryUnlockRoom(dungeonId, roomId, targetRoomObject.key, !!targetRoomObject.key_consume)) {
-        return;
+        return false;
       }
     }
+    if (!this.passRoomGate(dungeonId, roomId)) return false;
 
     // Last point at which nothing has moved yet: the line below is the first mutation, and from
     // there until currentRoomId is written inside enterRoom the state is half-entered. A listener
     // that refuses here aborts with none of it touched — and one that only observes (an autosave)
     // sees the player still outside.
-    if (!this.game.trigger('dungeon_enter_before', dungeonId, roomId)) return;
+    if (!this.game.trigger('dungeon_enter_before', dungeonId, roomId)) return false;
+    if (!this.game.trigger('room_enter_before', roomId, dungeonId, this.currentRoomId.value || '', this.currentDungeonId.value || '')) return false;
+    this.entryCleared = true;
 
     // The ids below switch to the new dungeon before enterRoom runs; hand it the place the player left.
     this.entryFrom = { roomId: this.currentRoomId.value || '', dungeonId: this.currentDungeonId.value || '' };
@@ -3445,7 +3705,7 @@ export class DungeonSystem {
     // Directly load the dungeon. The watchEffect will see currentDungeon match activeDungeonId.
     this._loadAndSetDungeonActual(dungeonId);
 
-    // Play the dungeon's default music on enter, independent of the resetScene
+    // Play the dungeon's default music on enter, independent of the resetEvent
     // game_state guard (which only governs scene exits). Must run BEFORE enterRoom:
     // enterRoom may play a first scene whose {music: X} action should win over this.
     this.game.setMusic(this.currentDungeon.value?.music || false);
@@ -3454,6 +3714,7 @@ export class DungeonSystem {
     // to show a different dungeon while still holding the previous one's scroll offset (its v-if
     // never flips between two map dungeons). The camera has to cut, not travel across it.
     this.enterRoom(roomId, true);
+    this.entryCleared = false;
 
     // Fire-and-forget: entering stays synchronous, the map just stays hidden until the art lands.
     this.preloadDungeonAssets();
@@ -3466,6 +3727,627 @@ export class DungeonSystem {
       console.log("dungeon_enter actions resolved");
     }
     this.game.trigger('dungeon_enter_after', dungeonId, roomId);
+    return true;
+  }
+
+  // ============================================
+  // ROOMS: names, locks, travel
+  // ============================================
+
+  // While set, an unqualified flag is read in this dungeon: a room's conditions belong to the room's
+  // own dungeon, wherever the player stands when a map asks about it.
+  @Skip()
+  private flagScope: string | null = null;
+
+  /** Runs `read` with unqualified flags read in `dungeonId`: for conditions of content the player is not standing in. */
+  public inDungeon<T>(dungeonId: string, read: () => T): T {
+    const outer = this.flagScope;
+    this.flagScope = dungeonId;
+    try {
+      return read();
+    } finally {
+      this.flagScope = outer;
+    }
+  }
+
+  /** The `{…}` on a room's own line in the content: if, active, active_hint. */
+  private roomParams(dungeonId: string, roomId: string): Record<string, any> | undefined {
+    const params = this.dungeonLines.get(dungeonId)?.get('^' + roomId)?.params;
+    return params && typeof params === 'object' ? params : undefined;
+  }
+
+  /** A room's name, picture, lock and where its spot leads. `key` is `room_id` (current dungeon) or `dungeon_id.room_id`. */
+  public getRoomInfo(key: string): RoomInfo {
+    const dot = key.indexOf('.');
+    const dungeonId = dot < 0 ? (this.currentDungeonId.value || '') : key.slice(0, dot);
+    const roomId = dot < 0 ? key : key.slice(dot + 1);
+    const object = this.dungeonRooms.get(dungeonId)?.get(roomId);
+    const params = object ? this.roomParams(dungeonId, roomId) : undefined;
+    let shown = true;
+    let open = true;
+    if (params) {
+      const outer = this.flagScope;
+      this.flagScope = dungeonId;
+      try {
+        shown = this.game.logicSystem.performConditionalEvaluation(params, false);
+        open = this.game.logicSystem.performConditionalEvaluation(params, true);
+      } finally {
+        this.flagScope = outer;
+      }
+    }
+    return {
+      id: roomId,
+      dungeonId,
+      key: `${dungeonId}.${roomId}`,
+      name: object?.name || roomId,
+      image: object?.image || '',
+      x: object?.x ?? 0,
+      y: object?.y ?? 0,
+      leadsTo: travelTargets(object, dungeonId).map(target => `${target.dungeon || dungeonId}.${target.room}`),
+      shown: !!object && shown,
+      open: !!object && open,
+      hint: params?.active_hint ? String(params.active_hint) : '',
+      visited: !!this.dungeonDatas.value.get(dungeonId)?.isRoomVisited(roomId),
+      current: this.currentDungeonId.value === dungeonId && this.currentRoomId.value === roomId,
+      exists: !!object,
+    };
+  }
+
+  /** Every room of a dungeon (the current one by default), in the order its data lists them. */
+  public getRooms(dungeonId?: string): RoomInfo[] {
+    const id = dungeonId || this.currentDungeonId.value || '';
+    return [...(this.dungeonRooms.get(id)?.keys() ?? [])].map(roomId => this.getRoomInfo(`${id}.${roomId}`));
+  }
+
+  /**
+   * A dungeon's travel map: each room nothing leads to is a spot, and the rooms a spot leads to are
+   * listed under it. Rooms whose `if` fails are left out.
+   */
+  public getTravelSpots(dungeonId?: string): TravelSpot[] {
+    const id = dungeonId || this.currentDungeonId.value || '';
+    const objects = [...(this.dungeonRooms.get(id)?.values() ?? [])];
+    const listed = listedRoomIds(objects, id);
+    const spots: TravelSpot[] = [];
+    for (const object of objects) {
+      if (listed.has(object.id)) continue;
+      const room = this.getRoomInfo(`${id}.${object.id}`);
+      if (!room.shown) continue;
+      const rooms = room.leadsTo.map(key => this.getRoomInfo(key)).filter(target => target.shown);
+      // a spot that leads only to rooms that are not there yet is not there either
+      if (room.leadsTo.length && !rooms.length) continue;
+      spots.push({ room, rooms, current: room.current || rooms.some(target => target.current) });
+    }
+    return spots;
+  }
+
+  /**
+   * The rooms listed under one travel map spot together with this room (itself included, in the
+   * spot's order). Empty when the room has a spot of its own.
+   */
+  public getRoomGroup(key?: string): RoomInfo[] {
+    const room = this.getRoomInfo(key || this.currentRoomId.value || '');
+    for (const spot of this.getTravelSpots(room.dungeonId)) {
+      if (spot.rooms.length > 1 && spot.rooms.some(target => target.key === room.key)) return spot.rooms;
+    }
+    return [];
+  }
+
+  /**
+   * A room's own lock, read from its content line: `if` (the room is not there) and `active` (it is
+   * shut, with `active_hint` as the notice). Scene-driven movement passes, like it passes a key lock.
+   */
+  private passRoomGate(dungeonId: string, roomId: string): boolean {
+    if (this.currentSceneId.value != null) return true;
+    const info = this.getRoomInfo(`${dungeonId}.${roomId}`);
+    if (info.shown && info.open) return true;
+    if (info.shown && info.hint) this.game.showNotification(info.hint);
+    return false;
+  }
+
+  @Skip()
+  private emptyRoomDepth = 0;
+
+  /**
+   * An empty room (it only leads to others) is never entered. Asked to, the engine goes where it
+   * leads: straight on when it leads to one room, to the travel map zoomed on it when it leads to
+   * several. Null for an ordinary room.
+   */
+  private followEmptyRoom(dungeonId: string, roomId: string): boolean | null {
+    const object = this.dungeonRooms.get(dungeonId)?.get(roomId);
+    if (!leadsElsewhere(object)) return null;
+    if (!this.passRoomGate(dungeonId, roomId)) return false;
+    const targets = travelTargets(object, dungeonId);
+    if (targets.length > 1) {
+      this.openTravelMap(dungeonId, roomId);
+      return false;
+    }
+    if (this.emptyRoomDepth > 8) {
+      gameLogger.error(`[travel] "${dungeonId}.${roomId}" leads back to itself through other empty rooms.`);
+      return false;
+    }
+    this.emptyRoomDepth++;
+    try {
+      return this.enter(`${targets[0].dungeon || dungeonId}.${targets[0].room}`);
+    } finally {
+      this.emptyRoomDepth--;
+    }
+  }
+
+  /** A room change is happening out of sight: the picture and the people are swapped without transitions. */
+  @Skip()
+  public roomCut: Ref<boolean> = ref(false);
+
+  /** The travel map on screen: whose map, and the spot it is zoomed on. Null while it is closed. */
+  @Skip()
+  public travelMap: Ref<{ dungeonId: string; spotId: string | null } | null> = ref(null);
+
+  /**
+   * Opens a travel dungeon's map (the current dungeon's by default), optionally zoomed on one spot.
+   * False when that dungeon has no travel map or a scene is running.
+   */
+  public openTravelMap(dungeonId?: string, spotId?: string | null): boolean {
+    const id = dungeonId || this.currentDungeonId.value || '';
+    const config = this.dungeonLines.get(id)?.get('_config_')?.params as DungeonConfigParsed | undefined;
+    if (config?.dungeon_type !== 'travel' || !config.image) {
+      gameLogger.error(`[travel_map] Dungeon "${id}" has no travel map: its type must be travel and its image set.`);
+      return false;
+    }
+    if (this.currentSceneId.value) return false;
+    this.cancelPathMovement();
+    this.travelMap.value = { dungeonId: id, spotId: spotId || null };
+    return true;
+  }
+
+  public closeTravelMap(): void {
+    this.travelMap.value = null;
+  }
+
+  /**
+   * Travel to a room picked on a travel map or a room bar: the room's lock is asked first, then the
+   * cancellable `travel_before` emitter, then the player is moved. False when the travel did not happen.
+   * @param underCover Something hides the stage (the travel map): the room is swapped in one step,
+   * with no cross-fade and nobody fading in or out, so what is revealed afterwards is already settled.
+   */
+  public travel(key: string, underCover = false): boolean {
+    if (this.currentSceneId.value || this.game.coreSystem.getState('disable_ui')) return false;
+    const info = this.getRoomInfo(key);
+    if (!info.exists) {
+      gameLogger.error(`[travel] Room "${key}" does not exist.`);
+      return false;
+    }
+    if (!this.passRoomGate(info.dungeonId, info.id)) return false;
+    if (!this.game.trigger('travel_before', info.key)) return false;
+    if (!underCover) return this.enter(info.key);
+    // Held until the view has drawn the new room once: the picture swap reads it when it patches.
+    this.roomCut.value = true;
+    try {
+      return this.enter(info.key);
+    } finally {
+      nextTick(() => requestAnimationFrame(() => { this.roomCut.value = false; }));
+    }
+  }
+
+  // ============================================
+  // PEOPLE IN ROOMS
+  // ============================================
+
+  /** Reads a `location` value: `dungeon_id.room_id`, optionally followed by `@slot`. */
+  public parseLocation(value: unknown): CharacterLocation | null {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    const at = text.indexOf('@');
+    const place = at < 0 ? text : text.slice(0, at);
+    const dot = place.indexOf('.');
+    if (dot <= 0 || dot === place.length - 1) return null;
+    return { dungeonId: place.slice(0, dot), roomId: place.slice(dot + 1), key: place, slot: at < 0 ? '' : text.slice(at + 1).trim() };
+  }
+
+  /** Where a character is, from its `location` trait. Null when it has none. */
+  public getCharacterLocation(character: Character | string | null): CharacterLocation | null {
+    const found = typeof character === 'string' ? this.game.characterSystem.getCharacter(character) : character;
+    // The trait ships with the global essentials plugin; a game running without it has no locations.
+    if (!found || !this.game.characterSystem.traitsMap.has('location')) return null;
+    return this.parseLocation(found.getTrait('location'));
+  }
+
+  /** The characters whose location is this room (`room_id` for the current dungeon, or `dungeon_id.room_id`). Party members are left out. */
+  public getCharactersAt(key: string): Character[] {
+    if (!this.game.characterSystem.traitsMap.has('location')) return [];
+    const room = key.includes('.') ? key : `${this.currentDungeonId.value || ''}.${key}`;
+    const here: Character[] = [];
+    for (const character of this.game.characterSystem.characters.value.values()) {
+      if (this.game.characterSystem.isCharacterInParty(character)) continue;
+      if (this.parseLocation(character.getTrait('location'))?.key === room) here.push(character as Character);
+    }
+    return here;
+  }
+
+  /** The characters located anywhere in a dungeon. Party members are left out. */
+  public getCharactersInDungeon(dungeonId: string): Character[] {
+    if (!this.game.characterSystem.traitsMap.has('location')) return [];
+    const there: Character[] = [];
+    for (const character of this.game.characterSystem.characters.value.values()) {
+      if (this.game.characterSystem.isCharacterInParty(character)) continue;
+      if (this.parseLocation(character.getTrait('location'))?.dungeonId === dungeonId) there.push(character as Character);
+    }
+    return there;
+  }
+
+  /**
+   * Who stands in the current room while no scene is running, and on which stage slot: the player's
+   * own character on the dungeon's player slot, then the characters located here, each on the slot
+   * its location names, else the next free one of the dungeon's resident slots. Empty outside exploration
+   * and in a gallery replay, where the stage is somebody else's.
+   */
+  public residentPlan(): { char: string; slot: string }[] {
+    const dungeon = this.currentDungeon.value;
+    const roomId = this.currentRoomId.value;
+    if (!dungeon || !roomId || dungeon.id !== this.currentDungeonId.value) return [];
+    if (this.game.coreSystem.getState('game_state') !== 'exploration' || this.game.coreSystem.getState('replay_mode')) return [];
+    const here = this.getCharactersAt(`${dungeon.id}.${roomId}`);
+    // The player's own character stands in every room of a dungeon that gives them a slot.
+    const leader = dungeon.player_slot ? this.game.characterSystem.party.value[0] : undefined;
+    const plan: { char: string; slot: string }[] = leader ? [{ char: leader.id, slot: dungeon.player_slot }] : [];
+    if (!here.length) return plan;
+    const named = new Map<string, string>();
+    for (const character of here) {
+      const slot = this.getCharacterLocation(character)?.slot;
+      if (slot) named.set(character.id, slot);
+    }
+    const taken = new Set(named.values());
+    if (leader) taken.add(dungeon.player_slot);
+    const free = dungeon.resident_slots.filter(slot => !taken.has(slot));
+    for (const character of here) {
+      const slot = named.get(character.id) ?? free.shift();
+      // no slot left for her: she is in the room, but there is nowhere to stand
+      if (slot) plan.push({ char: character.id, slot });
+    }
+    return plan;
+  }
+
+  /**
+   * Changes whenever the people who should be standing in the room change. Null while a scene runs:
+   * the scene owns the stage, and the residents are put back when it ends.
+   */
+  @Skip()
+  public residentSignature: ComputedRef<string | null> = computed(() => {
+    if (this.currentSceneId.value) return null;
+    return `${this.currentDungeonId.value}.${this.currentRoomId.value}:` + this.residentPlan().map(r => `${r.char}@${r.slot}`).join('|');
+  });
+
+  // The room the people were last staged for: a change means the player walked in somewhere.
+  @Skip()
+  private residentRoomKey: string | null = null;
+
+  // The characters the engine put on stage as the room's people, so only those are taken off again.
+  @Skip()
+  private stagedResidents = new Set<string>();
+
+  /**
+   * Puts the room's people on stage and takes off those who left. Someone a scene moved or restyled
+   * is set back on her own slot. Does nothing while a scene runs.
+   */
+  public syncResidents(): void {
+    if (this.currentSceneId.value) return;
+    const plan = this.residentPlan();
+    const wanted = new Set(plan.map(r => r.char));
+    // Walking into a room, its picture cross-fades in over half a second. People who are let in at
+    // once stand in the room being left for that time, so they wait for the picture's midpoint.
+    const roomKey = `${this.currentDungeonId.value}.${this.currentRoomId.value}`;
+    const arriving = this.residentRoomKey !== null && this.residentRoomKey !== roomKey && !!this.currentDungeon.value?.isScreenLike;
+    this.residentRoomKey = roomKey;
+    const cut = this.roomCut.value;
+    const entrance = cut ? { enter: 'none', enter_duration: 0, enter_delay: 0 }
+      : arriving ? { enter: 'fade', enter_duration: 0.35, enter_delay: 0.22 } : { enter: 'fade', enter_duration: 0.3, enter_delay: 0 };
+    if (cut) {
+      // Out of sight: whoever does not belong in this room is simply gone, mid-exit actors included.
+      // Their exit is switched off first: an actor's element plays its slot's exit as it is taken down.
+      for (const slot of this.sceneSlots.value) {
+        if (wanted.has(slot.char)) continue;
+        this.cancelScheduledRemoval(slot);
+        Object.assign(slot, { exit: 'none', exit_duration: 0 });
+      }
+      this.sceneSlots.value = this.sceneSlots.value.filter(slot => wanted.has(slot.char));
+    }
+    for (const charId of [...this.stagedResidents]) {
+      if (wanted.has(charId)) continue;
+      this.stagedResidents.delete(charId);
+      const slot = this.findSlotByChar(charId);
+      if (slot && !slot.isRemoving) this.removeActorFromScene(charId, { exit: 'fade', exit_duration: 0.25 });
+    }
+    for (const { char, slot: slotId } of plan) {
+      const fresh = this.createSlotFromData({ char, id: slotId });
+      if (!fresh) continue;
+      const existing = this.findSlotByChar(char);
+      this.stagedResidents.add(char);
+      if (!existing || existing.isRemoving) {
+        this.addActorToScene({ ...fresh, ...entrance, exit: 'fade', exit_duration: 0.25 });
+        continue;
+      }
+      // Already standing here: back to her own slot as it is defined, in place (the view holds this
+      // object), with no entrance replayed.
+      const { enter, enter_duration, enter_delay, enter_ease, ...rest } = fresh as Record<string, any>;
+      const target: Record<string, any> = { ...rest, exit: 'fade', exit_duration: 0.25 };
+      this.resolveInheritedAnimations(target, existing, char);
+      const live = existing as Record<string, any>;
+      for (const prop of Object.keys(live)) {
+        if (!(prop in target) && !prop.startsWith('enter') && prop !== 'isRemoving' && prop !== 'removalTimeoutId') delete live[prop];
+      }
+      Object.assign(live, target);
+    }
+  }
+
+  // ============================================
+  // MARKS
+  // ============================================
+
+  // Marked room events, talk events and the choices content leads to, read once when the game loads.
+  @Skip()
+  public contentGraph = new ContentGraph(this);
+
+  @Skip()
+  private roomMarkCache = new Map<string, ComputedRef<MarkHit[]>>();
+  @Skip()
+  private roomOwnMarkCache = new Map<string, ComputedRef<MarkHit[]>>();
+  @Skip()
+  private encounterMarkCache = new Map<string, ComputedRef<MarkHit[]>>();
+  @Skip()
+  private choiceMarkCache = new Map<string, ComputedRef<MarkHit[]>>();
+  @Skip()
+  private characterMarkCache = new Map<string, ComputedRef<MarkHit[]>>();
+
+  /** Drop what the graph read and every mark worked out from it: the lines changed. */
+  private resetMarks(): void {
+    this.contentGraph.reset();
+    this.roomMarkCache.clear();
+    this.roomOwnMarkCache.clear();
+    this.encounterMarkCache.clear();
+    this.choiceMarkCache.clear();
+    this.characterMarkCache.clear();
+  }
+
+  /** A mark kind from the Marks data: its name, image, color. */
+  public getMark(id: string): MarkObject | undefined {
+    return (this.game.coreSystem.dataRegistry.get('marks') as Map<string, MarkObject> | undefined)?.get(id);
+  }
+
+  /** Every mark kind the game and its plugins define. */
+  public getMarks(): MarkObject[] {
+    return [...((this.game.coreSystem.dataRegistry.get('marks') as Map<string, MarkObject> | undefined)?.values() ?? [])];
+  }
+
+  /**
+   * The marks a room carries: its waiting marked events, and the marked choices its encounters lead
+   * to. None for a room that is not there (`if`); all dim for a room that is shut (`active`).
+   */
+  public getRoomMarks(key: string): MarkHit[] {
+    const info = this.getRoomInfo(key);
+    let marks = this.roomMarkCache.get(info.key);
+    if (!marks) {
+      marks = computed(() => {
+        const room = this.getRoomInfo(info.key);
+        if (!room.shown) return [];
+        const hits = this.contentGraph.roomMarks(room.dungeonId, room.id);
+        return room.open ? hits : this.mergeMarks(hits.map(hit => ({ ...hit, dim: true })));
+      });
+      this.roomMarkCache.set(info.key, marks);
+    }
+    return marks.value;
+  }
+
+  /**
+   * A room's own marks, the ones with no map object of their own: its waiting room events and the
+   * choices of its description. A map draws them on the room's circle; in the room the player stands
+   * in, the menu shows them on its choices.
+   */
+  public getRoomOwnMarks(key: string): MarkHit[] {
+    const info = this.getRoomInfo(key);
+    let marks = this.roomOwnMarkCache.get(info.key);
+    if (!marks) {
+      marks = computed(() => {
+        const room = this.getRoomInfo(info.key);
+        if (!room.shown) return [];
+        const hits = this.contentGraph.roomOwnMarks(room.dungeonId, room.id);
+        return room.open ? hits : this.mergeMarks(hits.map(hit => ({ ...hit, dim: true })));
+      });
+      this.roomOwnMarkCache.set(info.key, marks);
+    }
+    return marks.value;
+  }
+
+  /**
+   * The marks of an encounter: the marked choices and the quest logs it leads to. `dungeonId`
+   * defaults to the current dungeon.
+   */
+  public getEncounterMarks(encounter: DungeonEncounter | string, dungeonId: string | null = null): MarkHit[] {
+    const encounterId = typeof encounter === 'string' ? encounter : encounter.id;
+    const dungeon = dungeonId ?? this.currentDungeonId.value;
+    if (!encounterId || !dungeon) return [];
+    const key = `${dungeon}.${encounterId}`;
+    let marks = this.encounterMarkCache.get(key);
+    if (!marks) {
+      marks = computed(() => this.contentGraph.encounterMarks(dungeon, encounterId));
+      this.encounterMarkCache.set(key, marks);
+    }
+    return marks.value;
+  }
+
+  /**
+   * What a choice on screen shows in front of it: its own mark, or, with no mark of its own, the
+   * quest marks of what it leads to. A kind with `hide_on_choice` is left out.
+   */
+  public getChoiceMarks(choice: Choice): MarkHit[] {
+    if (!choice?.id) return [];
+    const dungeonId = this.activeDungeonId.value || this.currentDungeonId.value;
+    let hits: MarkHit[];
+    if (dungeonId && this.dungeonLines.get(dungeonId)?.has(choice.id)) {
+      const key = `${dungeonId}:${choice.id}`;
+      let marks = this.choiceMarkCache.get(key);
+      if (!marks) {
+        marks = computed(() => this.contentGraph.choiceMarks(dungeonId, choice.id));
+        this.choiceMarkCache.set(key, marks);
+      }
+      hits = marks.value;
+    } else {
+      // a choice the engine made (a collectable's Collect, an item menu): only a mark of its own
+      const own = choice.params?.mark;
+      const taken = typeof own === 'string' && this.getMark(own)?.until_taken && this.usedDungeonData.value?.visitedChoices.has(choice.id);
+      hits = typeof own === 'string' && own && !taken ? this.mergeMarks([{ id: own, dim: !choice.isChoiceAvailable() }]) : [];
+    }
+    return hits.filter(hit => !this.getMark(hit.id)?.hide_on_choice);
+  }
+
+  /** The marks a character carries: a waiting marked talk event, and the marked choices her conversation leads to. */
+  public getCharacterMarks(character: Character | string | null): MarkHit[] {
+    const id = typeof character === 'string' ? character : character?.id;
+    if (!id) return [];
+    let marks = this.characterMarkCache.get(id);
+    if (!marks) {
+      marks = computed(() => {
+        const found = this.game.characterSystem.getCharacter(id);
+        return found ? this.contentGraph.characterMarks(found as Character) : [];
+      });
+      this.characterMarkCache.set(id, marks);
+    }
+    return marks.value;
+  }
+
+  /** Everything marked at a place: the room's own marks and those of the characters located there. */
+  public getPlaceMarks(key: string): MarkHit[] {
+    const info = this.getRoomInfo(key);
+    const hits = [...this.getRoomMarks(info.key)];
+    if (info.shown) {
+      for (const character of this.getCharactersAt(info.key)) {
+        for (const hit of this.getCharacterMarks(character)) hits.push(info.open ? hit : { ...hit, dim: true });
+      }
+    }
+    return this.mergeMarks(hits);
+  }
+
+  /** Everything marked anywhere in a dungeon: for a road that leads into it. */
+  public getDungeonMarks(dungeonId: string): MarkHit[] {
+    const hits: MarkHit[] = [];
+    for (const roomId of this.dungeonRooms.get(dungeonId)?.keys() ?? []) hits.push(...this.getPlaceMarks(`${dungeonId}.${roomId}`));
+    return this.mergeMarks(hits);
+  }
+
+  /**
+   * One hit per mark kind, lit winning over dim, in the kinds' own order, without kinds turned `off`.
+   * As the marks of one spot (a choice, an encounter, a face, a room), a `fallback` kind steps aside
+   * for any other kind at least as lit; between fallback kinds alone, the first by order stays.
+   * `asSpot: false` keeps every kind, for a list of the kinds themselves.
+   */
+  public mergeMarks(hits: MarkHit[], asSpot = true): MarkHit[] {
+    const byId = new Map<string, MarkHit>();
+    for (const hit of hits) {
+      if (this.getMark(hit.id)?.off) continue;
+      const known = byId.get(hit.id);
+      if (!known) byId.set(hit.id, { ...hit });
+      else if (!hit.dim) known.dim = false;
+    }
+    const sorted = [...byId.values()].sort((a, b) => (Number(this.getMark(a.id)?.order) || 0) - (Number(this.getMark(b.id)?.order) || 0));
+    if (!asSpot) return sorted;
+    const isFallback = (hit: MarkHit) => !!this.getMark(hit.id)?.fallback;
+    return sorted.filter((hit, at) => {
+      if (!isFallback(hit)) return true;
+      return !sorted.some((other, i) => {
+        if (other === hit) return false;
+        const asLit = !other.dim || hit.dim;
+        if (!isFallback(other)) return asLit;
+        // another fallback: it wins when it is more lit, or as lit and first by order
+        return (!other.dim && hit.dim) || (other.dim === hit.dim && i < at);
+      });
+    });
+  }
+
+  /** Whether clicking this staged character talks to her: she is one of the room's people and nothing else is going on. */
+  public isActorClickable(charId: string): boolean {
+    if (!this.stagedResidents.has(charId) || this.game.characterSystem.isCharacterInParty(charId)) return false;
+    if (this.currentSceneId.value || this.travelMap.value) return false;
+    if (this.game.coreSystem.getState('disable_ui') || this.game.coreSystem.getState('game_state') !== 'exploration') return false;
+    if (this.game.coreSystem.getState('actors_clickable') === false) return false;
+    return this.residentPlan().some(r => r.char === charId);
+  }
+
+  /**
+   * A script is asking the player to click one of the cast (a spell's target, somebody to hand a thing to).
+   * While it is set those characters are outlined on stage and in the portrait rail, and a click on one
+   * answers the script: it starts no talk and opens no character sheet.
+   */
+  public readonly actorPick = shallowRef<{ ids: Set<string>; tone: string; done: (character: Character | null) => void; finished?: boolean } | null>(null);
+
+  /**
+   * Ask the player to click one of these characters. Resolves with the one picked, or with null when the pick
+   * is cancelled (cancelActorPick, or a new pick). The caller cancels it when its moment has passed: nothing
+   * here ends it by itself. `tone` becomes the css class
+   * `actor-pick-<tone>` on every candidate, for a game to color the outline.
+   */
+  public pickActor(ids: string[], tone: string = ''): Promise<Character | null> {
+    this.cancelActorPick();
+    return new Promise(resolve => {
+      this.actorPick.value = { ids: new Set(ids), tone, done: resolve };
+    });
+  }
+
+  public cancelActorPick(): void {
+    this.finishActorPick(null);
+  }
+
+  private finishActorPick(character: Character | null): void {
+    const pick = this.actorPick.value;
+    if (!pick || pick.finished) return;
+    pick.finished = true;
+    pick.done(character);
+    // Cleared a microtask later, not now: a script that asks again as soon as it has its answer (a spell cast on
+    // one person after another) replaces the pick first. Cleared at once, the candidates would lose their class
+    // for a render, the stage's hit mask (v-if on interactive) would be rebuilt under the pointer, and the hover
+    // glow would drop until the mouse next moves.
+    queueMicrotask(() => {
+      if (this.actorPick.value === pick) this.actorPick.value = null;
+    });
+  }
+
+  /** Whether a click on this character answers a pending pickActor. */
+  public isActorPickable(charId: string): boolean {
+    return !!this.actorPick.value?.ids.has(charId);
+  }
+
+  /** Whether a character has something to say: a waiting talk event, or a scene in the `dialogue` trait. */
+  public canTalkTo(character: Character): boolean {
+    if (this.contentGraph.waitingTalk(character.id)) return true;
+    return this.game.characterSystem.traitsMap.has('dialogue') && !!character.getTrait('dialogue');
+  }
+
+  /**
+   * Starts a conversation with a character: the first talk event that is waiting for them, or else the
+   * scene their `dialogue` trait names. False when they have nothing to say.
+   */
+  public talkTo(character: Character): boolean {
+    const talk = this.contentGraph.waitingTalk(character.id);
+    if (talk) {
+      this.playScene(talk.id, talk.dungeonId);
+      return true;
+    }
+    const dialogue = this.game.characterSystem.traitsMap.has('dialogue') ? character.getTrait('dialogue') : '';
+    if (!dialogue) return false;
+    this.playSceneResolver(String(dialogue));
+    return true;
+  }
+
+  /**
+   * A click on one of the room's people. Fires the cancellable `actor_click` emitter; unless a
+   * listener returns false, her first waiting talk event plays, or else the scene her `dialogue` trait names.
+   */
+  public clickActor(charId: string): void {
+    if (this.isActorPickable(charId)) {
+      this.finishActorPick((this.game.characterSystem.getCharacter(charId) as Character) ?? null);
+      return;
+    }
+    if (!this.isActorClickable(charId)) return;
+    const character = this.game.characterSystem.getCharacter(charId);
+    if (!character) return;
+    if (!this.game.trigger('actor_click', character)) return;
+    this.talkTo(character as Character);
   }
 
   /**
@@ -3510,6 +4392,13 @@ export class DungeonSystem {
     if (this.isMovementBlocked()) return false;
 
     let dungeon = this.currentDungeon.value!;
+    // enterDungeon already asked the lock and the listeners, before it switched dungeons.
+    const cleared = this.entryCleared;
+    this.entryCleared = false;
+    if (!cleared) {
+      const led = this.followEmptyRoom(dungeon.id, roomId);
+      if (led !== null) return led;
+    }
     let room = dungeon.getRoomById(roomId)!;
     // Where the player is coming from, for the room hooks (a cross-dungeon entry left it in entryFrom).
     const from = this.entryFrom ?? { roomId: this.currentRoomId.value || '', dungeonId: dungeon.id };
@@ -3523,17 +4412,17 @@ export class DungeonSystem {
         return false;
       }
     }
+    if (!cleared && !this.passRoomGate(dungeon.id, roomId)) return false;
 
     if (room.actions?.room_enter_before) {
       this.game.logicSystem.resolveActions(room.actions.room_enter_before);
     }
 
-    let proceed = this.game.trigger('room_enter_before', roomId, dungeon.id, from.roomId, from.dungeonId);
-    if (!proceed) {
+    if (!cleared && !this.game.trigger('room_enter_before', roomId, dungeon.id, from.roomId, from.dungeonId)) {
       return false;
     }
 
-    this.resetScene();
+    this.resetEvent();
 
     // Remember where we came from (only on an actual room change) before overwriting current.
     if (this.currentRoomId.value && this.currentRoomId.value !== roomId) {
@@ -3564,6 +4453,10 @@ export class DungeonSystem {
       }, 0);
     }
     this.selectedEncounterId.value = null;
+
+    // The room's people are standing in it before anything of the room plays: its enter actions and
+    // its event find them on stage.
+    this.syncResidents();
 
     // Before room_enter_after, so a listener already sees anything this reveals.
     this.scanDiscoverableEncounters();
@@ -3702,7 +4595,7 @@ export class DungeonSystem {
   // ignore types
   public centerToActiveLocation(smooth = false) {
 
-    if (this.currentDungeon.value?.dungeon_type === 'screen' || this.currentDungeon.value?.dungeon_type !== 'map') {
+    if (this.currentDungeon.value?.dungeon_type !== 'map') {
       return;
     }
 
@@ -3752,7 +4645,7 @@ export class DungeonSystem {
   // ignore types
   public centerToActiveEncounter(smooth = false) {
 
-    if (this.currentDungeon.value?.dungeon_type === 'screen') {
+    if (this.currentDungeon.value?.isScreenLike) {
       return;
     }
 
@@ -3792,14 +4685,14 @@ export class DungeonSystem {
    * Advance to the next scene. `instant` only matters when there IS no next scene: the fallback
    * exit closes immediately instead of playing the graceful actor fade-out. Callers that are
    * already swapping the whole screen (battle teardown) pass true — otherwise a restored cast the
-   * player never saw would linger for SCENE_CLOSE_MS and read as actors flashing in.
+   * player never saw would linger for EVENT_CLOSE_MS and read as actors flashing in.
    */
   public nextScene(instant: boolean = false) {
     let sceneId = this.currentSceneId.value;
     this.game.coreSystem.setState('overlay_state', 'overlay-navigation');
 
     if (!sceneId) {
-      this.exitScene(false, instant);
+      this.exitEvent(false, instant);
       return;
     }
 
@@ -3819,7 +4712,7 @@ export class DungeonSystem {
         this.playScene(resume.target, dungeonId);
       } else {
         // The branch has no content of its own — the scene is over.
-        this.exitScene(false, instant);
+        this.exitEvent(false, instant);
       }
       return;
     }
@@ -3831,7 +4724,7 @@ export class DungeonSystem {
       this.playScene(nextSceneId, dungeonId);
     } else {
       // No next scene found, exit the scene
-      this.exitScene(false, instant);
+      this.exitEvent(false, instant);
     }
   }
 
@@ -3993,7 +4886,7 @@ export class DungeonSystem {
       if (line && line.params) {
         // Warn if params exist but progress is missing
         if (line.params.progress === undefined) {
-          const otherParams = Object.keys(line.params);
+          const otherParams = Object.keys(line.params).filter(key => !['mark', 'if', 'ifOr', '__meta'].includes(key));
           if (otherParams.length > 0) {
             gameLogger.warn(`Quest line ${line.id} has params but missing 'progress'. Found: ${otherParams.join(', ')}`);
           }
@@ -4255,7 +5148,7 @@ export class DungeonSystem {
       }
     }
 
-    this.resetScene();
+    this.resetEvent();
     // A replayed scene starts from daylight — the grade belongs to wherever the player actually is,
     // not to a gallery replay. Cleared unconditionally so replaying a second scene from inside
     // replay mode doesn't inherit a grade the first one set. Instant: this is a hard context switch.

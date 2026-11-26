@@ -30,9 +30,8 @@ import type * as FastCopyTypes from './types/fast-copy';
  * You can also register custom events using game.registerEmitter() - those will accept any parameters.
  *
  * Event callbacks can return:
- * - false: Stop event propagation and cancel the event
- * - true: Stop event propagation but allow the event to continue
- * - void/undefined: Continue to next event listener
+ * - false: cancel the event; the listeners after this one are skipped
+ * - anything else (true, undefined…): ignored; the next listener runs
  */
 interface GameEvents {
   // Lifecycle & Save Events
@@ -89,10 +88,14 @@ interface GameEvents {
   dungeon_enter_before: (dungeonId: string, roomId: string) => boolean | void;
   /** Triggered when entering a dungeon */
   dungeon_enter_after: (dungeonId: string, roomId: string) => boolean | void;
-  /** Triggered before entering a room. fromRoomId / fromDungeonId name where the player came from ('' on the first entry), across dungeons too. Return false to abort. */
+  /** Triggered before entering a room. fromRoomId / fromDungeonId name where the player came from ('' on the first entry), across dungeons too. Return false to abort. On an entry into another dungeon it fires before the dungeon is switched, so a refusal leaves the player where they were. */
   room_enter_before: (roomId: string, dungeonId: string, fromRoomId: string, fromDungeonId: string) => boolean | void;
   /** Triggered after entering a room. fromRoomId / fromDungeonId name where the player came from ('' on the first entry). */
   room_enter_after: (roomId: string, dungeonId: string, fromRoomId: string, fromDungeonId: string) => boolean | void;
+  /** Triggered when the player picks a room on a travel map or a room bar, after the room's own lock passed and before anything moves. `room` is "dungeon_id.room_id". Return false to refuse the travel. */
+  travel_before: (room: string) => boolean | void;
+  /** Triggered when a character standing in the room (its `location` is this room) is clicked while no scene is running. Return false to handle the click yourself: the scene of its `dialogue` trait does not play. */
+  actor_click: (character: Character) => boolean | void;
   /** Triggered when an encounter is selected — clicked on the map / screen, or cycled to with the toolbar (props never fire). Return false to block the selection. */
   encounter_selected: (encounterId: string, dungeonId: string) => boolean | void;
   /** Triggered once when a hidden `{discover: "perception#6"}` encounter is revealed */
@@ -113,11 +116,24 @@ interface GameEvents {
   /** Triggered after a scene plays */
   scene_play_after: (sceneId: string, dungeonId: string, isRootScene: boolean, anchor: string) => boolean | void;
   /**
-   * Triggered when a scene is about to exit (last-paragraph click, `{exit}` action, `playScene(null)`).
+   * Triggered when an event is about to end, before the engine clears anything: its actors and assets
+   * are still there to read. An event is the whole flow in the dialogue box, from the scene that opens it
+   * through every paragraph and `{scene}` jump; `scene_play_*` fire per paragraph inside it.
    * Return false to cancel the exit — e.g. to play a close animation first and re-call
-   * `game.exitScene()` afterward. `skipEvents` is the flag the exit was requested with.
+   * `game.exitEvent()` afterward. `skipEvents` is the flag the exit was requested with.
+   * An event torn down another way, such as an `{enter}` from inside it, fires this too, but that
+   * teardown cannot be cancelled. Give a listener that must not run for a cancelled exit a high order.
    */
-  scene_exit_before: (skipEvents: boolean) => boolean | void;
+  event_exit_before: (skipEvents: boolean) => boolean | void;
+  /**
+   * Triggered once an event has ended, however it ended (last click, `{exit}`, `{enter}`, a battle, a
+   * replay closing), after the engine has cleared its stage. A replay closing is the exception: it
+   * returns to the gallery with the stage still up. Cannot be cancelled. Every exit that fired
+   * `event_exit_before` and was not cancelled gets exactly one of these. The place to undo state that
+   * only lasts for the event: looks, poses, scene-only flags. `sceneId` is the paragraph that was on
+   * screen (`''` when the exit had no event open).
+   */
+  event_exit_after: (sceneId: string) => boolean | void;
   /**
    * Triggered when the story is about to move on – right before the actions that move the flow
    * (`scene`, `exit`, `enter`, `battle`, `loot`…) run. A paragraph holds its own until the continue
@@ -139,8 +155,12 @@ interface GameEvents {
    * expects. Not cancellable.
    */
   scene_replay_before: (sceneId: string, dungeonId: string) => boolean | void;
-  /** Triggered when an event ends */
-  event_end: () => boolean | void;
+  /**
+   * Triggered whenever the dialogue box has just been reset and nothing is playing: after an event ends
+   * (right after `event_exit_after`) and on every map move between rooms, event or not. The place to
+   * start a follow-up event. Not triggered when a replay closes.
+   */
+  event_idle: () => boolean | void;
 
   // Character Events
   /** Triggered when a character is created */
@@ -365,6 +385,11 @@ interface ActionObject {
   /** If true, action is deferred until after the current event/scene transition */
   eventDelayed?: boolean;
   /**
+   * Moves the story (scene, enter, exit, battle…). Among a click's delayed actions these run
+   * last, and wait while a window opened by one of the others holds the flow (game.holdFlow()).
+   */
+  movesFlow?: boolean;
+  /**
    * Runs before the paragraph renders and before ANY of its actions fire.
    * Return a scene id to abort the paragraph — its prose is never shown, its sibling
    * actions never run, and the reader jumps to that scene instead. Return false or
@@ -414,7 +439,7 @@ interface ActionObject {
  * What an action's value (or a condition's / placeholder's argument) is, for the content editor.
  * - `'any'` (not checked), `'text'`, `'number'`, `'boolean'`
  * - `'condition'` — the condition grammar: `flag = 1, _cond(x) > 2`
- * - `'scene'` — a scene id, `&anchor`, `next` or `shift:N`
+ * - `'scene'` — a scene id, `&anchor`, `next` or `shift:N`; the editor shows each one as a link to its scene
  * - a {@link RefSpec} for an id, or a list / pair / ops / targeted / oneOf / fields shape
  * @example
  * value: { list: { ref: 'item_templates' } }                     // "sword, potion"
@@ -644,6 +669,8 @@ interface SceneGrade {
   rays: number;
   /** Light ray angle in degrees. 0 = vertical, negative leans the source to the left */
   rays_angle: number;
+  /** Kaleidoscope over scene backgrounds, 0-1: rainbow wedges that recolour the plate's hues and keep its light */
+  prism: number;
   /** Share of the grade characters take, 0-1 (default 0.5), so actors stay readable over the graded plate */
   actor_strength: number;
 }
@@ -685,6 +712,8 @@ interface SceneGradeInput {
   vignette?: number;
   rays?: number;
   rays_angle?: number;
+  /** Kaleidoscope rainbow wedges over scene backgrounds, 0-1 */
+  prism?: number;
   /** Share of the grade characters take, 0-1. Default 0.5 */
   actor_strength?: number;
 }
@@ -1026,7 +1055,7 @@ interface Game {
   runDefaultSaveMigration(options?: SaveMigrationOptions): void;
 
   /**
-   * Go to next scene or exit scene if there's no next scene.
+   * Go to the next paragraph, or end the event if there's none.
    * `instant` applies only to that fallback exit: it closes immediately instead of the graceful
    * actor fade-out. Pass true when the whole screen is already changing (e.g. battle end), so a
    * cast the player never saw doesn't linger through the close animation.
@@ -1034,13 +1063,36 @@ interface Game {
   nextScene(instant?: boolean): void;
 
   /**
-   * Exit the current scene and return to exploration. Runs a short graceful close
+   * Keep the story on the current paragraph while a window the player must close is open (a
+   * rewards popup, a shop, a mini-game). Call it from the delayed action that opens the window:
+   * the moves clicked with it (`scene`, `enter`, `exit`, `battle`…) wait instead of playing under
+   * it. Pair with resumeFlow() when the window closes. The hold is saved with the game.
+   * @example
+   * game.registerAction('shop', {
+   *   eventDelayed: true,
+   *   action: (id) => { game.openPopup('my_shop'); game.holdFlow(); },
+   * });
+   * // the shop's close button:
+   * game.closePopup('my_shop');
+   * game.resumeFlow();
+   */
+  holdFlow(): void;
+
+  /**
+   * The window that called holdFlow() closed: play the moves it held, or the next paragraph when
+   * none were clicked with it. `instant` as in nextScene(). Also call it when the window refuses to
+   * open (no key, no rod), so the story goes on.
+   */
+  resumeFlow(instant?: boolean): void;
+
+  /**
+   * End the current event (the whole flow in the dialogue box) and return to exploration. Runs a short graceful close
    * first — the dialogue fades out and staged actors leave with their slot exit
    * animations — then tears down.
    * @param skipEvents - If true, room events don't fire after the exit
    * @param instant - Skip the close animation and tear down immediately
    */
-  exitScene(skipEvents?: boolean, instant?: boolean): void;
+  exitEvent(skipEvents?: boolean, instant?: boolean): void;
 
   // ============================================
   // Event System
@@ -1062,8 +1114,8 @@ interface Game {
    * @param type - Event type (autocomplete available for core events)
    * @param callback - Function to call when event is triggered
    * @param order - Execution order (lower numbers run first, default: 0)
-   * The callback can return a boolean. In both cases (true or false), the event will be stopped propagating.
-   * On returning false, the event itself (e.g user input) will be cancelled.
+   * Return false to cancel the event (e.g. user input): the listeners after this one are skipped.
+   * Any other return value is ignored, so returning early from a listener never affects the others.
    * @example
    * game.on("dungeon_enter_after", (dungeonId, roomId) => {
    *   console.log(`Entered dungeon: ${dungeonId}, room: ${roomId}`);
@@ -1298,9 +1350,9 @@ interface Game {
 
   /**
    * Get the type of the current dungeon.
-   * @returns "map" | "screen" | "text"
+   * @returns "map" | "screen" | "text" | "travel"
    */
-  getDungeonType(): "map" | "screen" | "text";
+  getDungeonType(): "map" | "screen" | "text" | "travel";
 
   /**
    * The currently loaded dungeon object (dungeons are built lazily — only the active one exists).
@@ -1337,8 +1389,124 @@ interface Game {
    * @example
    * game.enter('tavern'); // Enter room in current dungeon
    * game.enter('forest.entrance'); // Enter specific dungeon and room
+   * @returns false when the move was refused (a lock, a listener, an overweight bag): nothing has changed then.
+   * An empty room of a travel dungeon (one that only leads to others) is never entered: the player goes on
+   * to the room it leads to, or the travel map opens on it when it leads to several.
+   * @example
+   * if (!game.enter('town.market')) game.showNotification('The gate is shut.');
    */
-  enter(val: string): void;
+  enter(val: string): boolean;
+
+  /**
+   * A room's name, picture, lock and where its travel map spot leads, for any dungeon, loaded or not.
+   * `shown` is its `if`, `open` its `active`, `hint` its `active_hint` (set on the room's line in the content).
+   * @param room - Room ID for the current dungeon, or dungeon.room
+   * @example
+   * const library = game.getRoom('school.library');
+   * if (!library.open) game.showNotification(library.hint);
+   */
+  getRoom(room: string): RoomInfo;
+
+  /**
+   * Every room of a dungeon (the current one by default): id, name, picture, visited, lock.
+   * @example
+   * const unvisited = game.getRooms('town').filter((room) => room.shown && !room.visited);
+   */
+  getRooms(dungeonId?: string): RoomInfo[];
+
+  /**
+   * A travel dungeon's map as the player gets it: each spot, and the rooms listed under a spot that
+   * leads to several. Hidden rooms are left out.
+   */
+  getTravelSpots(dungeonId?: string): TravelSpot[];
+
+  /**
+   * Open a travel dungeon's map over the game (the current dungeon's by default), optionally zoomed on one spot.
+   * @returns false when that dungeon has no travel map or a scene is running
+   * @example
+   * game.openTravelMap();
+   * game.openTravelMap('town', 'inn');
+   */
+  openTravelMap(dungeonId?: string, spotId?: string): boolean;
+
+  /** Close the travel map. */
+  closeTravelMap(): void;
+
+  /** Whether a travel map is on screen. */
+  isTravelMapOpen(): boolean;
+
+  /**
+   * Travel to a room the way a travel map does: the room's lock is asked, then the cancellable
+   * `travel_before` emitter fires, then the player moves.
+   * @param room - Room ID for the current dungeon, or dungeon.room
+   * @returns false when the travel did not happen
+   */
+  travel(room: string): boolean;
+
+  /**
+   * The characters whose `location` trait is this room. Party members are left out.
+   * @param room - Room ID for the current dungeon, or dungeon.room
+   * @example
+   * const here = game.getCharactersAt('school.great_hall');
+   */
+  getCharactersAt(room: string): Character[];
+
+  /**
+   * Start a conversation with a character: the first talk event waiting for them, or else the scene
+   * their `dialogue` trait names.
+   * @returns false when they have nothing to say
+   */
+  talkTo(character: Character | string): boolean;
+
+  /**
+   * The marks a room carries right now: its waiting events, and the marked choices and quest logs its encounters lead to.
+   * `dim` means the room is shut or the choice is locked.
+   * @param room - Room ID for the current dungeon, or dungeon.room
+   */
+  getRoomMarks(room: string): MarkHit[];
+
+  /**
+   * The marks of an encounter right now: the marked choices and the quest logs not in the journal it leads to.
+   * `dim` means the choice that leads there is locked.
+   * @param encounter - The encounter or its id (`room_id.encounter_id`)
+   * @param dungeonId - Defaults to the current dungeon
+   * @example
+   * if (game.getEncounterMarks('3.old_well').some(m => m.id === 'quest')) { ... }
+   */
+  getEncounterMarks(encounter: { id: string } | string, dungeonId?: string): MarkHit[];
+
+  /** The marks a character carries right now: a waiting marked talk event, and the marked choices and quest logs their conversation leads to. */
+  getCharacterMarks(character: Character | string): MarkHit[];
+
+  /** What a choice on screen shows in front of it: its own mark, or, with none, the quest marks of what it leads to. */
+  getChoiceMarks(choice: Choice): MarkHit[];
+
+  /**
+   * Where a quest's next step is right now: the room, and what starts the step there (`event`: a room
+   * event that fires on entering the room; `encounter`: an encounter to select; `character`: someone to
+   * talk to). Found the way the quest marks are, so it points where the quest mark does; unlike the marks
+   * it ignores an author's own mark, a `mark: false` log and the switch that hides quest marks.
+   * Null when nothing reachable leads there.
+   * @param quest `dungeon_id.quest_id`
+   * @example
+   * const step = game.findQuestStep('village.lost_ring');
+   * if (step && game.travel(`${step.dungeonId}.${step.roomId}`) && step.kind === 'encounter') game.selectEncounter(step.id);
+   */
+  findQuestStep(quest: string): QuestStep | null;
+
+  /**
+   * Select an encounter of the room the player stands in, as clicking it does: its text and choices show,
+   * and its own actions run. Returns false when the room has no such encounter or it is hidden.
+   * @param encounterId `room_id.encounter_id`
+   */
+  selectEncounter(encounterId: string): boolean;
+
+  /**
+   * Where a character is, read from its `location` trait (`dungeon_id.room_id@slot`). Null when it has none.
+   * @example
+   * if (game.getCharacterLocation('mira')?.key === 'school.library') { ... }
+   */
+  getCharacterLocation(character: Character | string): CharacterLocation | null;
 
   /**
    * Id of the room the player is standing in. Null only before the first room loads.
@@ -1358,14 +1526,25 @@ interface Game {
   getCurrentDungeonId(): string | null;
 
   /**
+   * Id of the dungeon whose content is playing: the running scene's dungeon, else the one the
+   * player stands in. A flag named without a dungeon (`visits`, not `dungeon2.visits`) belongs
+   * to this dungeon.
+   * @example
+   * const owner = key.includes('.') ? key.split('.')[0] : game.getActiveDungeonId();
+   */
+  getActiveDungeonId(): string | null;
+
+  /**
    * Advance every collected collectable's regrow countdown by `turns`, across all
-   * dungeons. Countdowns that reach 0 are cleared — the node becomes visible and
-   * collectable again; entries without regrow are untouched. Called by time-system
-   * plugins (turn_system wires it to `turn_advanced`); the engine never ticks itself.
+   * dungeons, or only those `include` accepts. Countdowns that reach 0 are cleared — the
+   * node becomes visible and collectable again; entries without regrow are untouched.
+   * Called by time-system plugins (turn_system ticks each timeline's dungeons with that
+   * timeline's time); the engine never ticks itself.
    * @example
    * game.on('turn_advanced', (_t, elapsed) => game.tickCollectables(elapsed));
+   * game.tickCollectables(2, (dungeonId) => dungeonId !== 'dream_world');
    */
-  tickCollectables(turns: number): void;
+  tickCollectables(turns: number, include?: (dungeonId: string) => boolean): void;
 
   /**
    * Clear a collectable encounter's collected latch immediately — it regrows on the spot.
@@ -1400,7 +1579,7 @@ interface Game {
    * game.playScene('room1.greetings'); // Shorthand, resolved to #room1.greetings.1.1.1
    * game.playScene('room1.intro', 'forest_dungeon'); // With specific dungeon
    * game.playScene('&my_anchor'); // Jump to anchor
-   * game.playScene(null); // Exit current scene
+   * game.playScene(null); // End the current event
    */
   playScene(sceneId: string | null, dungeonId?: string | null, options?: { root?: boolean }): void;
 
@@ -1408,12 +1587,34 @@ interface Game {
    * The characters in the current scene: the staged actors (mid-exit ones included — they are
    * still on screen), followed by any `panel_actor` listed without art. Empty outside a scene.
    * @example
-   * // hand back scene-only state when the scene closes
-   * game.on('scene_exit_before', () => {
+   * // hand back scene-only state when the scene closes: the cast is still on stage before the exit,
+   * // and a high order keeps this out of an exit that another listener cancels
+   * game.on('event_exit_before', () => {
    *   for (const actor of game.getActors()) actor.setAttribute('face', 'normal');
-   * });
+   * }, 9999);
    */
   getActors(): Character[];
+
+  /**
+   * Ask the player to click one of these characters: on stage, or in the portrait rail for somebody listed
+   * with no body. A candidate glows while the pointer is over her, and a click on her starts no talk and opens no sheet.
+   * Resolves with the character picked, or with null when the pick is cancelled. Escape cancels it. Nothing
+   * else ends a pick by itself: cancel it when its moment has passed (the story moved on).
+   * @param characterIds - Who may be picked.
+   * @param tone - Adds the css class `actor-pick-<tone>` to every candidate; set `--actor-pick-color` on it
+   * to color the glow.
+   * @example
+   * const ids = game.getActors().map(a => a.id);
+   * const target = await game.pickActor(ids, 'spell');
+   * if (target) target.addStatus(game.createStatus('charmed'));
+   */
+  pickActor(characterIds: string[], tone?: string): Promise<Character | null>;
+
+  /** End a pending pickActor: its promise resolves with null. Safe to call when none is pending. */
+  cancelActorPick(): void;
+
+  /** Whether a pickActor is waiting for the player's click. Reactive. */
+  isPickingActor(): boolean;
 
   /**
    * The points of the scene point layout in force ({inspect}), with where each sits on screen now in viewport
@@ -1461,13 +1662,13 @@ interface Game {
    * @example
    * const ctx = game.captureSceneContext();
    * game.playScene('1.battle_bark');
-   * game.on('event_end', () => game.restoreSceneContext(ctx));
+   * game.on('event_idle', () => game.restoreSceneContext(ctx));
    */
   captureSceneContext(): SceneContext;
 
   /**
    * Restore a context captured with captureSceneContext() WITHOUT replaying the paragraph —
-   * no actions re-run, no enter animations. Safe to call synchronously from an `event_end`
+   * no actions re-run, no enter animations. Safe to call synchronously from an `event_idle`
    * listener to hand control straight back to the interrupted scene.
    */
   restoreSceneContext(ctx: SceneContext): void;
@@ -1513,6 +1714,18 @@ interface Game {
    * const name = game.getLineByDungeonId('$dungeon_name');
    */
   getLineByDungeonId(lineId: string, dungeonId?: string | null): DungeonLine;
+
+  /**
+   * Find lines by the start of their id, in every loaded dungeon. Use it for content gathered by a naming
+   * convention: a pool of templates that share a prefix, each with its own `if`.
+   * @param prefix - The start of the line id, with its sigil (e.g. "$bark_guard_")
+   * @returns The matches in file order, each with the dungeon that holds it
+   * @example
+   * for (const { dungeonId, id } of game.findLineIds('$bark_guard_')) {
+   *   const text = game.resolveString('|$' + dungeonId + '.' + id.slice(1) + '|', true).output; // '' when its `if` fails
+   * }
+   */
+  findLineIds(prefix: string): { dungeonId: string; id: string }[];
 
   /**
    * Get dungeon runtime data by ID.
@@ -2265,7 +2478,7 @@ interface Game {
    * the exploration map art. UI stays at full brightness. Crossfades by default.
    * Presets cover time of day (`dawn` `dusk` `night` `moonlit` `sunlit` `bright`), weather and place
    * (`overcast` `stormy` `foggy` `underwater`), elemental and magical (`candlelit` `infernal`
-   * `frozen` `arcane` `void`), state of mind (`sickly` `bloodied` `dream` `nightmare`), and utility
+   * `frozen` `arcane` `void`), state of mind (`sickly` `bloodied` `dream` `prismatic` `nightmare`), and utility
    * (`memory` `noir`), plus `none` for daylight. Full table in ->dungeons.grades.
    * @param val - Preset id, preset with strength (`"night#0.5"`), `false`/`"none"` to clear, or an object
    * @param instant - When true, apply with no crossfade
@@ -2365,7 +2578,8 @@ interface Game {
   /**
    * Get an engine-level setting value. These are shared across all games and persisted to browser localStorage.
    * Built-in keys: music_volume, sound_volume, font_size, typing_speed, interactive_tooltips, visual_effects.
-   * `visual_effects` is `'full'` or `'reduced'`; while reduced, `<body>` carries the class `reduced-effects`.
+   * `visual_effects` is `'full'`, `'reduced'` or `'minimal'` (players see Graphics: High / Medium / Low); while reduced or
+   * minimal, `<body>` carries the class `reduced-effects`, and minimal (idle loops held still) adds `minimal-effects`.
    * @param key - Setting ID
    * @example
    * const volume = game.getEngineSetting('music_volume');
@@ -2397,6 +2611,16 @@ interface Game {
    * game.setGameSetting('difficulty', 'hard');
    */
   setGameSetting(key: string, value: any): void;
+
+  /**
+   * Get a debug option's value (the Debug tab of the options menu). Always `false` outside dev mode, so a
+   * dev-only extra can hang on it safely. Reactive: read it inside a computed to follow the toggle.
+   * Built-in keys: ids_on_map, show_hidden_stats, reveal_all, events_zone, disable_fog.
+   * @param key - Debug option ID
+   * @example
+   * const showIds = computed(() => game.getDebugSetting('show_hidden_stats'));
+   */
+  getDebugSetting(key: string): any;
 
   // ============================================
   // Plugin System
@@ -2690,7 +2914,10 @@ interface Game {
   getDiscoveredChildren(parentId: string): { id: string; title: string; summary?: string; content?: string; image?: string; parent_record?: string; tags?: string[] }[];
 
   /** Returns all encyclopedia trees, sorted by `order` ascending. */
-  getEncyclopediaTrees(): { id: string; tab: string; order?: number; hide_undiscovered_groups?: boolean; groups?: { name: string; records?: { record: string }[] }[] }[];
+  /** The encyclopedia's tabs in order. A `debug` tree (writer notes) is listed only in dev mode. */
+  getEncyclopediaTrees(): { id: string; tab: string; order?: number; hide_undiscovered_groups?: boolean; debug?: boolean; groups?: { name: string; records?: { record: string }[] }[] }[];
+  /** True if the record is a writer note: listed in a `debug` encyclopedia tree, shown only in dev mode. */
+  isDebugRecord(id: string): boolean;
 
   /** Returns true if the record is referenced by any encyclopedia tree (i.e., has a full entry to "open"). */
   isRecordInEncyclopedia(id: string): boolean;
@@ -2709,6 +2936,15 @@ interface Game {
 
   /** Returns true if the character template sits in a character gallery and the player has met the character. */
   isCharacterInGallery(templateId: string): boolean;
+
+  /**
+   * Opens the progression UI on the tab registered under this id in the 'progression-tabs' slot
+   * (a built-in tab such as 'quests' or 'encyclopedia', or one a game or plugin added). No-op if no tab has that id.
+   * @example
+   * game.addComponent({ id: 'journal', slot: 'progression-tabs', title: 'Journal', component: JournalTab, order: 5 });
+   * game.openProgressionTab('journal');
+   */
+  openProgressionTab(id: string): void;
 
   /** Switches the progression UI to the Gallery's Characters tab with the given character selected. No-op if `isCharacterInGallery()` is false. */
   openGalleryForCharacter(templateId: string): void;
@@ -3358,6 +3594,12 @@ interface Character {
    * @param view - View name. _default and '' are equivalent.
    */
   getStaticArtOffset(view?: string): { dx: number, dy: number, scale: number };
+
+  /**
+   * The part of the body that takes clicks in a view, in % of the body's square in its slot
+   * (set per view in the Art Manager's Hit Area tab). It is centred on the square's middle line.
+   */
+  getHitArea(view?: string): { y: number, width: number, height: number };
 
   /**
    * Set/patch the static art placement for a view at runtime. Unset fields keep
@@ -4305,8 +4547,9 @@ interface Inventory {
   allowOverCapacity?: boolean;
 
   /**
-   * Action ID to execute when clicking 'apply' button in inventory UI.
-   * If empty, defaults to 'craft' if recipes are available.
+   * The apply button's type (CSS class + `apply_button.<type>` locale label), copied from the
+   * template. Read only for an inventory with no JSON template: a templated inventory reads its
+   * template's value. Use `getApplyButton()` for the resolved type.
    */
   interactive: string;
 
@@ -4344,16 +4587,23 @@ interface Inventory {
   getRecipes(): Set<string>;
 
   /**
-   * The apply-button interaction type / CSS class: the `interactive` value, or `'craft'` for a
-   * recipe-bearing inventory, or `''` if the inventory has no apply action. The button label is
-   * resolved from the locale key `apply_button.<type>`.
-   * @returns Interaction type (e.g. `'craft'`), or `''` when there is no apply button
+   * The apply button's type, also its CSS class. In order: the template's `interactive`, the
+   * `button_class` of the first recipe group in `group_recipes` that defines a button, `'craft'` for
+   * any recipe-bearing inventory, else `''` (no apply button).
+   * @returns Button type (e.g. `'craft'`, `'brew'`), or `''` when there is no apply button
    * @example
    * game.on('inventory_open', (inv) => {
-   *   if (inv.getApplyButton() === 'craft') tut.showHint('tut_crafting');
+   *   if (inv.getApplyButton()) console.log('this inventory has an apply action');
    * });
    */
   getApplyButton(): string;
+
+  /**
+   * The apply button's label, resolved like `getApplyButton()`: the recipe group's `button_name`,
+   * else the locale key `apply_button.<type>` (game locale first), else `apply_button`.
+   * @returns Label (e.g. `'Craft'`, `'Brew'`), or `''` when there is no apply button
+   */
+  getApplyButtonName(): string;
 
   // ============================================
   // Capacity Methods
@@ -4856,6 +5106,65 @@ interface ItemSlot {
  *   choice.do();
  * }
  */
+/** A room as a travel map, a room bar or a script sees it. It can be read for any dungeon, loaded or not. */
+interface RoomInfo {
+  id: string;
+  dungeonId: string;
+  /** `dungeon_id.room_id`: what game.enter() and a character's location take. */
+  key: string;
+  /** The room's name, or its id when it has none. */
+  name: string;
+  image: string;
+  x: number;
+  y: number;
+  /** Keys of the rooms this room's travel map spot leads to. Empty for a room the player can stand in. */
+  leadsTo: string[];
+  /** Its `if` holds: the room exists for the player. */
+  shown: boolean;
+  /** Its `active` holds: the room can be entered. */
+  open: boolean;
+  /** Its `active_hint`: why it is shut. */
+  hint: string;
+  visited: boolean;
+  /** The player is standing in it. */
+  current: boolean;
+  /** False for a room id nothing defines. */
+  exists: boolean;
+}
+
+/** Where a quest's next step is, from game.findQuestStep. `log` is the quest log it leads to (`dungeon.quest.goal.log`). */
+interface QuestStep {
+  dungeonId: string;
+  roomId: string;
+  kind: 'event' | 'encounter' | 'character';
+  /** The room event's line id, the encounter (`room.encounter`), or the character id. */
+  id: string;
+  log: string;
+}
+
+/** A mark showing somewhere. `id` is a kind from the Marks data (`quest_new`, `quest` and `clue` come with Essentials); `dim`: what carries it is in sight but locked. */
+interface MarkHit {
+  id: string;
+  dim: boolean;
+}
+
+/** A spot of a travel map: a room, and the rooms listed under it when it leads to others. */
+interface TravelSpot {
+  room: RoomInfo;
+  /** The rooms the spot leads to, hidden ones left out. Empty: picking the spot enters `room`. */
+  rooms: RoomInfo[];
+  /** The player is in this spot's room, or in one of the rooms it leads to. */
+  current: boolean;
+}
+
+/** Where a character is, read from its `location` trait. `key` is `dungeon_id.room_id`; `slot` is empty when none is named. */
+interface CharacterLocation {
+  dungeonId: string;
+  roomId: string;
+  key: string;
+  slot: string;
+}
+
 /** A point of the scene point layout in force, as game.getScenePoints() returns it. */
 interface ScenePointInfo {
   /** Point id, from the layout. */
@@ -4886,8 +5195,38 @@ interface Choice {
   /** Reactive computed property for visibility (based on 'if' condition) */
   isVisible: { value: boolean };
 
-  /** Reactive computed property for availability (based on 'active' condition) */
+  /**
+   * Reactive computed property for availability: the 'active' condition AND every requirement
+   * added with `addRequirement`. A modifier that assigns it outright replaces both, so prefer
+   * `addRequirement`.
+   */
   isAvailable: { value: boolean };
+
+  /**
+   * Lock the choice until `isMet` passes, on top of its 'active' condition and any other
+   * requirement. When the player picks the locked choice, the hints of the unmet requirements show
+   * as a notice (an `active_hint` param on the choice replaces them). Both are read at that moment,
+   * so read live values inside them. Call it from a `choiceModifier`.
+   * @example
+   * game.registerAction('needs_torch', {
+   *   choiceModifier: (choice) => {
+   *     choice.addRequirement(
+   *       () => (game.getPartyInventory()?.getItemQuantity('torch') ?? 0) > 0,
+   *       () => 'Too dark to go on without a torch.',
+   *     );
+   *   },
+   * });
+   */
+  addRequirement(isMet: () => boolean, hint?: () => string): void;
+
+  /**
+   * Why the choice is locked: its `active_hint` param, else the hints of the unmet requirements (one
+   * per line). Empty when neither its 'active' condition nor a requirement is what locks it.
+   */
+  lockedHint(): string;
+
+  /** Show `lockedHint()` as a notice, unless it is empty or already on screen. */
+  notifyLocked(): void;
 
   /** Reactive computed property for the display name */
   nameComputed: { value: string };
@@ -5119,6 +5458,10 @@ type _Status = Status;
 type _ItemSlot = ItemSlot;
 type _Choice = Choice;
 type _ScenePointInfo = ScenePointInfo;
+type _RoomInfo = RoomInfo;
+type _TravelSpot = TravelSpot;
+type _MarkHit = MarkHit;
+type _CharacterLocation = CharacterLocation;
 type _PoolSettings = PoolSettings;
 type _CollectionSettings = CollectionSettings;
 type _PoolEntry = PoolEntry;
@@ -5157,6 +5500,10 @@ declare global {
   type ItemSlot = _ItemSlot;
   type Choice = _Choice;
   type ScenePointInfo = _ScenePointInfo;
+  type RoomInfo = _RoomInfo;
+  type TravelSpot = _TravelSpot;
+  type MarkHit = _MarkHit;
+  type CharacterLocation = _CharacterLocation;
   type PoolSettings = _PoolSettings;
   type CollectionSettings = _CollectionSettings;
   type PoolEntry = _PoolEntry;

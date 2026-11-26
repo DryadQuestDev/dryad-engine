@@ -1,4 +1,4 @@
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { Game } from '../game';
 import { Global } from '../../global/global';
 import { gameLogger } from '../utils/logger';
@@ -32,6 +32,7 @@ import DebugStores from '../views/debug_containers/DebugStores.vue';
 import DebugProperties from '../views/debug_containers/DebugProperties.vue';
 import DebugActors from '../views/debug_containers/DebugActors.vue';
 import DebugScene from '../views/debug_containers/DebugScene.vue';
+import DebugStory from '../views/debug_containers/DebugStory.vue';
 import DebugVariables from '../views/debug_containers/DebugVariables.vue';
 import DebugLog from '../views/debug_containers/DebugLog.vue';
 import DebugProblems from '../views/debug_containers/DebugProblems.vue';
@@ -60,6 +61,7 @@ import { ItemRecipeObject } from '../../schemas/itemRecipeSchema';
 import { ItemTemplateObject } from '../../schemas/itemTemplateSchema';
 import AccoladesTab from '../views/progression/AccoladesTab.vue';
 import AccoladeToast from '../views/ui-container/AccoladeToast.vue';
+import { parseDungeonRef } from '../../utility/dungeonRef';
 
 // ============================================
 // CORE EMITTER SIGNATURES
@@ -67,7 +69,7 @@ import AccoladeToast from '../views/ui-container/AccoladeToast.vue';
 
 // Single source of truth for core emitter names and their signatures.
 // EmitterMap type and registration logic will be derived from this.
-// Callbacks can return boolean | void. Returning false stops propagation.
+// Callbacks can return boolean | void. Returning false stops propagation; any other value is ignored.
 export const CORE_EMITTER_SIGNATURES = {
     "game_initiated": (): boolean | void => { },
     "game_save": (saveName: string): boolean | void => { },
@@ -94,6 +96,12 @@ export const CORE_EMITTER_SIGNATURES = {
     // dungeon entry they name the dungeon the player left — the current ids already point at the new one.
     "room_enter_before": (roomId: string, dungeonId: string, fromRoomId: string, fromDungeonId: string): boolean | void => { },
     "room_enter_after": (roomId: string, dungeonId: string, fromRoomId: string, fromDungeonId: string): boolean | void => { },
+    // the player picked a room on a travel map or a room bar. Fires after the room's own lock passed and
+    // before anything moves; `room` is "dungeon_id.room_id". Return false to refuse the travel.
+    "travel_before": (room: string): boolean | void => { },
+    // one of the room's people (a character whose `location` is this room) was clicked while no scene
+    // was running. Return false to handle the click yourself: the scene of her `dialogue` trait does not play.
+    "actor_click": (character: Character): boolean | void => { },
     "encounter_selected": (encounterId: string, dungeonId: string): boolean | void => { }, // an encounter was selected — clicked on the map / screen, or cycled to with the toolbar. Props never fire. Return false to block the selection.
     // a scene point was clicked: the choice bound to it is about to run (and the frame to zoom toward it).
     // Return false to refuse the pick: nothing runs.
@@ -110,9 +118,20 @@ export const CORE_EMITTER_SIGNATURES = {
     // before the actions/assets) — the place to stage default actors so they precede the scene's assets.
     "scene_play": (sceneId: string, dungeonId: string, isRootScene: boolean, anchor: string): boolean | void => { },
     "scene_play_after": (sceneId: string, dungeonId: string, isRootScene: boolean, anchor: string): boolean | void => { },
-    // fires when a scene is about to exit (last-paragraph click, {exit} action, playScene(null)).
-    // Return false to cancel the exit — e.g. a battle system playing a close animation first.
-    "scene_exit_before": (skipEvents: boolean): boolean | void => { },
+    // An event is the whole flow in the dialogue box, from the scene that opens it through every paragraph
+    // and {scene} jump to its teardown; the scene_play_* emitters fire per paragraph inside it.
+    // event_exit_before fires when an event is about to end, before the engine clears anything: its actors
+    // and assets are still there to read. Return false to cancel the exit (e.g. a battle system playing a
+    // close animation first). An event torn down another way, such as an {enter} from inside it, fires this
+    // too, but there the teardown cannot be cancelled. A listener that must not run for a cancelled exit
+    // takes a high order.
+    "event_exit_before": (skipEvents: boolean): boolean | void => { },
+    // fires once an event has ended, however it ended (last click, {exit}, {enter}, a battle, a replay
+    // closing), after the engine has cleared its stage; a replay closing returns to the gallery with the
+    // stage still up. Cannot be cancelled. Every exit that fired event_exit_before and was not cancelled gets
+    // exactly one. The place to undo state that only lasts for the event. `sceneId` is the paragraph that
+    // was on screen ('' when the exit had no event open).
+    "event_exit_after": (sceneId: string): boolean | void => { },
     // fires when the story is about to move on: an action batch is about to run its delayed actions —
     // the ones that move the flow (scene, exit, enter, battle, loot…). A paragraph parks its own until
     // the continue click, so in a scene this is the moment the player leaves a paragraph; on the map, a
@@ -123,7 +142,10 @@ export const CORE_EMITTER_SIGNATURES = {
     // fires when a gallery replay is about to play its scene: the game is saved for the replay and
     // replay_mode is on, so anything a listener changes is undone on leaving replay mode. Not cancellable.
     "scene_replay_before": (sceneId: string, dungeonId: string): boolean | void => { },
-    "event_end": (): boolean | void => { },
+    // fires whenever the dialogue box has just been reset and nothing is playing: after an event ends
+    // (right after event_exit_after) and on every map move between rooms, event or not. The place to start
+    // a follow-up event. Not fired when a replay closes: the game returns to the gallery instead.
+    "event_idle": (): boolean | void => { },
 
     "character_create": (character: Character): boolean | void => { },
     "character_resource_change": (character: Character, statId: string, oldValue: number, newValue: number): boolean | void => { },
@@ -252,6 +274,11 @@ export class InitSystem {
         this.registerPlaceholders();
         this.registerActions();
         this.registerStatComputers();
+        // The people of a room: staged when the player walks in, when one of them moves, and when a
+        // scene hands the stage back.
+        watch(this.game.dungeonSystem.residentSignature, (signature) => {
+            if (signature !== null) this.game.dungeonSystem.syncResidents();
+        });
     }
 
     /**
@@ -285,28 +312,28 @@ export class InitSystem {
         }
         //coreSystem.stateLoading.value = false;
 
-        const startingDungeonId = coreSystem.mergedManifest.starting_dungeon_id;
-        const startingRoomId = coreSystem.mergedManifest.starting_dungeon_room_id;
+        const startingRoom = coreSystem.mergedManifest.starting_room;
+        const start = startingRoom ? parseDungeonRef(startingRoom, 'room') : null;
+        const startingDungeonId = start?.dungeon;
+        const startingRoomId = start?.room;
 
         if (!startingDungeonId || !startingRoomId) {
             gameLogger.error(
-                `Missing starting dungeon configuration. ` +
-                `starting_dungeon_id: '${startingDungeonId || '(not set)'}', ` +
-                `starting_dungeon_room_id: '${startingRoomId || '(not set)'}'. ` +
-                `Set these in the engine editor via Manifest settings.`
+                `Missing starting room. starting_room: '${startingRoom || '(not set)'}' — it takes a dungeon and a room, ` +
+                `dungeon_id.room_id. Set it in the engine editor via Manifest settings.`
             );
             return;
         }
 
         const dungeonExists = this.game.dungeonSystem.dungeonLines.has(startingDungeonId);
         if (!dungeonExists) {
-            gameLogger.error(`Starting dungeon '${startingDungeonId}' not found. Check that the dungeon ID in Manifest matches an existing dungeon.`);
+            gameLogger.error(`Starting dungeon '${startingDungeonId}' not found. Check that starting_room in Manifest names an existing dungeon.`);
             return;
         }
 
         const roomExists = this.game.dungeonSystem.dungeonRooms.get(startingDungeonId)?.has(startingRoomId);
         if (!roomExists) {
-            gameLogger.error(`Starting room '${startingRoomId}' not found in dungeon '${startingDungeonId}'. Check that the room ID in Manifest matches an existing room.`);
+            gameLogger.error(`Starting room '${startingRoomId}' not found in dungeon '${startingDungeonId}'. Check that starting_room in Manifest names an existing room.`);
             return;
         }
 
@@ -376,12 +403,14 @@ export class InitSystem {
         this.game.registerState('game_state', '');
         this.game.registerState('map_zoom_factor', 1);
         this.game.registerState('is_show_completed_quests', false);
+        // While true the engine puts no quest marks (New quest / Quest) of its own; authored marks stay.
+        this.game.registerState('disable_quest_marks', false);
         this.game.registerState('selected_character', null);
         this.game.registerState('active_character', null);
         this.game.registerState('active_inventory', null);
         this.game.registerState('active_item', null);
-        this.game.registerState('viewed_item', null); // uid shown by the item_view action, cleared on event_end
-        this.game.registerState('inspect', null); // scene point layout in force + zoom ({inspect}, {zoom}), cleared on event_end
+        this.game.registerState('viewed_item', null); // uid shown by the item_view action, cleared on event_idle
+        this.game.registerState('inspect', null); // scene point layout in force + zoom ({inspect}, {zoom}), cleared on event_idle
         this.game.registerState('popup_state', []);
         this.game.registerState('overlay_state', 'overlay-navigation');
         this.game.registerState('previous_overlay_state', null);
@@ -411,6 +440,9 @@ export class InitSystem {
         this.game.registerState('hide_dialogue', false);
         // Hides the map (map dungeons) / background image (screen dungeons) — see isHideMap in Exploration.vue.
         this.game.registerState('hide_map', false);
+        // Whether the people standing in a room take clicks. A game turns it off while something of
+        // its own is up that a click on a body would cut across (an open book, a minigame).
+        this.game.registerState('actors_clickable', true);
     }
 
     // ============================================
@@ -600,6 +632,7 @@ export class InitSystem {
         // Ordered by task: what is happening now first, the world next, tools and settings last.
         const tabs: [string, string, any][] = [
             ['debug-scene', 'debug.tab.scene', DebugScene],
+            ['debug-story', 'debug.tab.story', DebugStory],
             ['debug-variables', 'debug.tab.variables', DebugVariables],
             ['debug-log', 'debug.tab.log', DebugLog],
             ['debug-problems', 'debug.tab.problems', DebugProblems],
@@ -1190,6 +1223,27 @@ export class InitSystem {
             }
         });
 
+        // {travel_map: true} opens the current dungeon's travel map, {travel_map: "town"} another
+        // dungeon's, {travel_map: false} closes it. A map is for walking around, so the running event
+        // ends first, without its exit animations and without firing the room's next event.
+        this.game.registerAction("travel_map", {
+            help: 'Open a travel dungeon\'s map: true for the dungeon the player is in, or a dungeon id. false closes it. The running scene ends first.',
+            value: 'any',
+            examples: ['{travel_map: true}', '{travel_map: "town"}', '{travel_map: false}'],
+            eventDelayed: true,
+            movesFlow: true,
+            action: (value: string | boolean) => {
+                if (this.game.coreSystem.getState('replay_mode')) return;
+                const dungeonSystem = this.game.dungeonSystem;
+                if (value === false || value === 'false') {
+                    dungeonSystem.closeTravelMap();
+                    return;
+                }
+                if (dungeonSystem.currentSceneId.value) dungeonSystem.exitEvent(true, true);
+                dungeonSystem.openTravelMap(value === true || value === 'true' ? undefined : String(value));
+            }
+        });
+
         this.game.registerAction("lore", {
             help: 'Mark lore records discovered.',
             value: { list: { ref: 'records' } },
@@ -1201,18 +1255,18 @@ export class InitSystem {
             }
         });
 
-        // Authoring marker for a branch that isn't written yet: renders the choice greyed out and
-        // unclickable with a "[wip]" prefix, so planned options stay visible without being reachable.
+        // Marker for a branch that isn't written yet: renders the choice locked with a "[wip]" prefix,
+        // so planned options stay visible without being reachable; picking it says it is coming.
         // Prefixes `name` rather than setting `nameComputed` — the simplest shape for a static
         // prefix (performChoiceModifier resolves modifier-built nameComputed labels too).
         // No `action` — the choice can never be picked.
         this.game.registerAction("wip", {
-            help: 'Mark a choice as unwritten: greyed out with a [wip] label.',
+            help: 'Mark a choice as unwritten: locked with a [wip] label; picking it says it is coming in a future update.',
             value: 'boolean',
             examples: ['{wip: true}'],
             choiceModifier: (choice: Choice) => {
                 choice.name = `[wip] ${choice.name}`;
-                choice.isAvailable = computed(() => false);
+                choice.addRequirement(() => false, () => Global.getInstance().getString('choice_wip'));
             }
         });
 
@@ -1225,10 +1279,18 @@ export class InitSystem {
             value: 'boolean',
             examples: ['{enc_sensitive: true}'],
             choiceModifier: (choice: Choice) => {
-                choice.isAvailable = computed(
-                    () => !this.game.itemSystem.getInventory(PARTY_INVENTORY_ID)?.isOverCapacity()
+                choice.addRequirement(
+                    () => !this.game.itemSystem.getInventory(PARTY_INVENTORY_ID)?.isOverCapacity(),
+                    () => Global.getInstance().getString('over_encumbered_move'),
                 );
             }
+        });
+
+        // Read by Choice.lockedHint when a locked choice is picked; it does nothing on its own.
+        this.game.registerAction("active_hint", {
+            help: 'On a locked choice: the notice shown when the player picks it, instead of its requirements\' own reasons.',
+            value: 'text',
+            examples: ['{active: "_item_count(rusty_key) > 0", active_hint: "The door is locked."}'],
         });
         /*
                 this.game.registerAction("test", {
@@ -1599,12 +1661,13 @@ export class InitSystem {
         });
 
         this.game.registerAction("exit", {
-            help: 'End the current scene.',
+            help: 'End the current event.',
             value: 'any',
             examples: ['{exit: true}'],
             eventDelayed: true,
+            movesFlow: true,
             action: () => {
-                this.game.dungeonSystem.exitScene();
+                this.game.dungeonSystem.exitEvent();
             }
         });
 
@@ -1613,7 +1676,10 @@ export class InitSystem {
             value: { ref: 'room', fatal: true },
             examples: ['{enter: "room5"}', '{enter: "ancient_cave.room10"}'],
             eventDelayed: true,
+            movesFlow: true,
             action: (id: string) => {
+                // A gallery replay never moves the player: it plays where they stand.
+                if (this.game.coreSystem.getState('replay_mode')) return;
                 this.game.dungeonSystem.enter(id);
             }
         });
@@ -1623,6 +1689,7 @@ export class InitSystem {
             value: 'scene',
             examples: ['{scene: "intro"}', '{scene: "2.cave_mouth"}', '{scene: "&campfire"}'],
             eventDelayed: true,
+            movesFlow: true,
             action: (value: string) => {
                 let { sceneId, dungeonId } = this.game.dungeonSystem.resolveSceneId(value);
                 //console.log("sceneId", sceneId);
@@ -2356,7 +2423,9 @@ export class InitSystem {
                     // stake in a skill landing on an NPC or an off-screen character.
                     if (this.game.isCharacterInParty(character)) {
                         const skillId = this.game.characterSystem.skillTreesMap.get(treeId)?.skills?.find(s => s.id === slotId)?.skill;
-                        const skillName = (skillId && this.game.characterSystem.skillSlotsMap.get(skillId)?.name) || slotId;
+                        // The flash footer runs through v-script, so a known skill renders as a hoverable skill
+                        // card, showing the level of the character who learned it.
+                        const skillName = (skillId && this.game.characterSystem.skillSlotsMap.get(skillId)) ? `[[skill:${character.id}.${treeId}.${slotId}]]` : slotId;
                         // Three lines, not two: `#level` on an UNLEARNED slot lands several levels at
                         // once, and picking on `before` alone would drop the level the author asked for.
                         const lineId = before ? 'skill.upgraded'
@@ -2393,14 +2462,28 @@ export class InitSystem {
 
     /**
      * Badge a choice that opens a window: its glyph before the label (style.css `.loot-icon`,
-     * `.trade-icon`, `.choose-item-icon`) and `<kind>-choice` on the row. Same shape as
-     * rpg_battler's fight badge, so a game styles all of them alike.
+     * `.trade-icon`, `.choose-item-icon`, `.station-icon`) and `<kind>-choice` on the row. Same
+     * shape as rpg_battler's fight badge, so a game styles all of them alike. `icon` replaces the
+     * glyph's mask inline (the document resolves the url, so a relative game path works in builds).
      */
-    private badgeChoice(choice: Choice, kind: 'loot' | 'trade' | 'choose-item'): void {
+    private badgeChoice(choice: Choice, kind: 'loot' | 'trade' | 'choose-item' | 'station', icon: string = ''): void {
         const label = choice.nameComputed;
+        const url = icon.replace(/["'\\]/g, encodeURIComponent);
+        const style = icon ? ` style="-webkit-mask-image: url('${url}'); mask-image: url('${url}')"` : '';
         choice.nameComputed = computed(() =>
-            `<span class="${kind}-badge"><span class="${kind}-icon"></span></span> ${label ? label.value : choice.name}`);
+            `<span class="${kind}-badge"><span class="${kind}-icon"${style}></span></span> ${label ? label.value : choice.name}`);
         choice.className = `${kind}-choice`;
+    }
+
+    /** A {loot} into a crafting station wears its recipe group's icon (or the hammer), not the chest. */
+    private badgeLootChoice(choice: Choice, inventoryId: unknown): void {
+        const id = typeof inventoryId === 'string' ? inventoryId.trim() : '';
+        const itemSystem = this.game.itemSystem;
+        if (id && !id.startsWith('^') && itemSystem.getStationType(id)) {
+            this.badgeChoice(choice, 'station', itemSystem.getStationIcon(id));
+        } else {
+            this.badgeChoice(choice, 'loot');
+        }
     }
 
     /**
@@ -2896,7 +2979,7 @@ export class InitSystem {
         // Show an item card under the dialogue text (EventItemCard on scene-content-bottom).
         // true/1 = the active item (the one whose custom choice opened the scene);
         // "item_id" = first matching stack in the party inventory; false = hide.
-        // Cleared automatically on event_end.
+        // Cleared automatically on event_idle.
         this.game.registerAction("item_view", {
             help: 'Show an item card under the text.',
             value: { oneOf: [{ ref: 'item_templates' }, 'boolean'] },
@@ -2967,7 +3050,7 @@ export class InitSystem {
                 help: 'Open a loot exchange: an inventory, or ^pool for a generated one.',
                 value: { oneOf: [{ list: { ref: 'pool_entries' }, prefix: '^' }, { ref: 'item_inventories' }] },
                 examples: ['{loot: "chest_inventory"}', '{loot: "^chest_common"}', '{loot: "^herbs1,fungi1"}'],
-                choiceModifier: (choice: Choice) => this.badgeChoice(choice, 'loot'),
+                choiceModifier: (choice: Choice, inventoryId: unknown) => this.badgeLootChoice(choice, inventoryId),
                 action: (inventoryId: string) => {
                     this.game.itemSystem.openExchange(inventoryId, 'loot');
                 },

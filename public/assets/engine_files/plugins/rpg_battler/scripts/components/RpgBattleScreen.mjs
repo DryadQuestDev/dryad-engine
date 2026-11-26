@@ -4,20 +4,20 @@ const { game, vue, components, gsap } = window.engine;
 const { computed, ref, watch, onMounted, onUnmounted, nextTick, defineComponent } = vue;
 const { CharacterSlot, BackgroundAsset, CharacterViewerPopup, CustomComponentContainer } = components;
 
-import { currentRpgBattle, getSpeedMult, getBattleDisplayName } from '../rpg-battle-state.mjs';
+import { currentRpgBattle, getSpeedMult, getBattleDisplayName, addFloatingText } from '../rpg-battle-state.mjs';
 import { battleSceneGate, isBattleScenePauseActive } from '../rpg-battle-scenes.mjs';
 import { endRpgBattle, battlePreloadPlan } from '../main.mjs';
-import { executeAction, advanceToNextTurn, tickActiveCharacter, canUseAbility, processDeaths, refireChannels, consumeStun, flashAbilityName, consumeBattleConsumable } from '../rpg-battle-flow.mjs';
-import { isCharAlive, getStatusStacks, expandSplashTargets, resolveAbility, getAliveEnemies, getAliveAllies, consumeFreeAction, isSupport, isAIControlled, abilityMergeStatus } from '../rpg-battle-effects.mjs';
+import { executeAction, advanceToNextTurn, tickActiveCharacter, canUseAbility, sweepDeaths, checkBattleEnd, hasPendingDeathTriggers, takeTriggeredCasts, planTriggeredCast, resolveTriggeredCast, refireChannels, consumeStun, flashAbilityName, consumeBattleConsumable } from '../rpg-battle-flow.mjs';
+import { isCharAlive, getStatusStacks, expandSplashTargets, resolveAbility, getAliveEnemies, getAliveAllies, getNeighbors, consumeFreeAction, isSupport, isAIControlled, abilityMergeStatus } from '../rpg-battle-effects.mjs';
 import { decideAction, getValidTargets } from '../rpg-battle-ai.mjs';
-import { animateCast, animateEffects, animateMerge, setIdleState, prepSummon, animateSummonIn, preloadProjectiles } from '../rpg-battle-anims.mjs';
+import { animateCast, animateCorpseCast, noteBodySpots, animateEffects, animateMerge, setIdleState, prepSummon, animateSummonIn, preloadProjectiles } from '../rpg-battle-anims.mjs';
 import { LAYOUT, enemySlot, cameraOrigin } from '../rpg-vfx-geometry.mjs';
 /** @param {RpgBattle} b */
 function isBattleFinished(b) { return b.phase === 'finished'; }
 
 /** The idles a battle slot can carry – the battle_idle trait's own list. The rest animate the element
  * the lunge, hit and death tweens own, or read as damage (shake, jitter…). */
-const BATTLE_SAFE_IDLES = new Set(['float', 'bounce', 'hop', 'pan', 'pulse', 'breathe', 'ghost', 'glow']);
+const BATTLE_SAFE_IDLES = new Set(['float', 'bounce', 'hop', 'pan', 'pulse', 'breathe', 'ghost', 'glow', 'tipsy']);
 
 /**
  * Idle loop for a character's battle slot: the `battle_idle` character trait, else the
@@ -238,7 +238,7 @@ export const RpgBattleScreen = defineComponent({
     });
 
     // ── Character alive filter ──
-    // Use defeated arrays (not health) so elements stay in DOM until processDeaths() runs after animations.
+    // Use defeated arrays (not health) so elements stay in DOM until the death sweep runs after animations.
 
     const aliveEnemies = computed(() => {
       const b = battle.value;
@@ -439,8 +439,8 @@ export const RpgBattleScreen = defineComponent({
     }
 
     // ── Waves ──
-    // A wave spawns inside checkBattleEnd (via processDeaths) the moment the field clears, so
-    // the screen learns about it by watching waveIndex around every processDeaths call rather
+    // A wave spawns inside checkBattleEnd the moment the field clears, so the screen learns
+    // about it by watching waveIndex around every processDeathsAndWaves call rather
     // than by subscribing to the emitter — no listener to leak across battles.
     const WAVE_BANNER_MS = 1100;
     const waveBanner = ref(null);
@@ -470,11 +470,48 @@ export const RpgBattleScreen = defineComponent({
       roundBanner.value = null;
     }
 
+    // A cast the battle fires by itself (meta.trigger — a death rattle). A living caster plays it
+    // like any cast; a fallen one is off the field already, so its effect plays from the spot it
+    // stood. The effect lands, and only then is it resolved, like a cast on a turn.
+    async function playTriggeredCast(cast, spots) {
+      const plan = planTriggeredCast(cast);
+      if (!plan) return;
+      const meta = plan.ability.meta || {};
+      const label = { text: meta.name || cast.abilityId, cssClass: 'ability-use', icon: meta.icon || null };
+      if (isCharAlive(cast.casterId)) {
+        await animateCast(cast.casterId, plan.targets, plan.targetType, plan.ability,
+          { onCast: () => addFloatingText({ characterId: cast.casterId, ...label }) });
+      } else {
+        const origin = spots.get(cast.casterId) || null;
+        // Above the spot, where the head was: the effect itself blooms on the centre.
+        if (origin) addFloatingText({ pos: { x: origin.x, y: origin.y - origin.h * 0.35 }, ...label });
+        await animateCorpseCast(origin, plan.targets, plan.ability);
+      }
+      await animateEffects(resolveTriggeredCast(cast, plan.targetId));
+    }
+
     async function processDeathsAndWaves() {
       const b = battle.value;
       const prevWave = b?.waveIndex ?? 0;
       const prevEnemyCount = b?.enemyParty.length ?? 0;
-      processDeaths();
+      if (b) {
+        // A defeat can fire abilities, and those can kill in turn: sweep, play what fired, sweep
+        // again. The battle's end (or the next wave) is only decided once nothing is left to play.
+        /** @type {Map<string, {x:number,y:number,h:number}>} */
+        const spots = new Map();
+        for (;;) {
+          if (hasPendingDeathTriggers()) {
+            // Show the whole field for it: a zoomed-in party row hides everyone but the actor.
+            if (isPlayerTurn.value && !forceZoomOut.value) { forceZoomOut.value = true; await waitZoom(); }
+            noteBodySpots([...b.playerParty, ...b.enemyParty], spots);
+          }
+          sweepDeaths();
+          const casts = takeTriggeredCasts();
+          if (!casts.length) break;
+          for (const cast of casts) await playTriggeredCast(cast, spots);
+        }
+        checkBattleEnd();
+      }
       if (!b || b.waveIndex === prevWave) return;
 
       // The field just emptied and refilled: announce it, then walk the newcomers in with
@@ -497,6 +534,7 @@ export const RpgBattleScreen = defineComponent({
     function vfxTargets(casterId, targetId, targetType) {
       if (targetType === 'all_enemies') return getAliveEnemies(casterId);
       if (targetType === 'all_allies') return getAliveAllies(casterId);
+      if (targetType === 'adjacent_allies') return getNeighbors(casterId, 2);
       return [targetId ?? casterId];
     }
 
@@ -582,7 +620,7 @@ export const RpgBattleScreen = defineComponent({
         if (ability.effects[eid].bounce_same) bounceSame = true;
       }
       if (bounce <= 0) return;
-      const allySide = ['ally', 'all_allies', 'self', 'self_and_ally'].includes(targetType);
+      const allySide = ['ally', 'all_allies', 'adjacent_allies', 'self', 'self_and_ally'].includes(targetType);
       let prevTarget = originTargetId;
       let fromPos = originPos;
       for (let i = 0; i < bounce; i++) {
@@ -620,7 +658,7 @@ export const RpgBattleScreen = defineComponent({
       const target = ab.meta.target || 'enemy';
 
       // Auto-execute abilities that don't need target selection
-      if (target === 'self' || target === 'all_enemies' || target === 'all_allies') {
+      if (target === 'self' || target === 'all_enemies' || target === 'all_allies' || target === 'adjacent_allies') {
         b.battlePhase = 'resolving';
         hidePanel?.();
         const targetId = target === 'self' ? b.activeCharId : undefined;

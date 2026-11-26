@@ -39,6 +39,7 @@ const emit = defineEmits<{
   'move-up': [];
   'move-down': [];
   'insert-scene': [];
+  'jump-scene': [];
 }>();
 
 const sigil = computed(() => {
@@ -149,11 +150,12 @@ function updateField(key: string, value: any) {
     </div>
 
     <div class="row-actions">
-      <IconButton v-if="row.kind === 'choice'" icon="pi pi-sign-in" severity="success"
-        :disabled="sceneExists" class="insert-scene-btn" :class="{ 'insert-scene-btn--disabled': sceneExists }"
-        @click="emit('insert-scene')"
-        :label="sceneExists ? 'Scene already exists for this choice' : 'Insert scene for this choice'"
-        :title="sceneExists ? 'Scene already exists for this choice' : 'Insert scene for this choice'" />
+      <template v-if="row.kind === 'choice'">
+        <IconButton v-if="sceneExists" icon="pi pi-arrow-right" class="jump-scene-btn"
+          @click="emit('jump-scene')" label="Jump to this choice's scene" title="Jump to this choice's scene" />
+        <IconButton v-else icon="pi pi-sign-in" severity="success"
+          @click="emit('insert-scene')" label="Insert scene for this choice" title="Insert scene for this choice" />
+      </template>
       <IconButton icon="pi pi-chevron-up" severity="secondary"
         :disabled="!canMoveUp" @click="emit('move-up')" label="Move up" />
       <IconButton icon="pi pi-chevron-down" severity="secondary"
@@ -294,13 +296,7 @@ function updateField(key: string, value: any) {
   background: var(--editor-surface-hover);
 }
 
-/* Make the disabled "insert scene" button visibly gray (overrides PrimeVue's success-tinted disabled state). */
-.insert-scene-btn--disabled :deep(.p-button-icon),
-.insert-scene-btn--disabled :deep(.pi) {
-  color: var(--editor-text-faint) !important;
-}
-
-.insert-scene-btn--disabled {
-  opacity: 0.6 !important;
+.jump-scene-btn {
+  --icon-btn-color: var(--editor-ink-purple);
 }
 </style>

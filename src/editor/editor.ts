@@ -11,17 +11,22 @@ import { DevEncountersDefaultObject, DevEncountersDefaultSchema } from "../schem
 import ShortUniqueId from 'short-unique-id';
 import { EDITOR_TABS, EditorTab, registerEditorCustomComponents } from "./editorTabs";
 import { PluginManager } from "./pluginManager";
-import { DungeonConfigObject } from "../schemas/dungeonConfigSchema";
+import { DungeonConfigObject, DungeonType } from "../schemas/dungeonConfigSchema";
 import { showConfirm, showAlert } from "../services/dialogService";
 import { FilterPresetManager, FILTER_PRESETS_FILE } from "./filterPresets";
 import { DevSettingsObject } from "../schemas/devSettings";
 import { jsonrepair } from 'jsonrepair';
 import { setHideEmpty } from './hideEmptyTabs';
 import { enableFirstSteps } from './firstSteps';
+import { EditorHistory } from './editorHistory';
+import { DungeonRefIndex } from './dungeonRefIndex';
+import { parseDungeonRef } from '../utility/dungeonRef';
 
 export type DungeonConfigBonus = {
   map_width?: number;
   map_height?: number;
+  /** Each room picture's size by its path, measured when the content was parsed. */
+  picture_sizes?: Record<string, { width: number; height: number }>;
 }
 export type DungeonConfigParsed = DungeonConfigObject & DungeonConfigBonus;
 
@@ -68,6 +73,8 @@ export class Editor {
   private global: Global;
   public pluginManager: PluginManager;
   public filterPresets: FilterPresetManager;
+  /** Back / Forward over the tabs, subtabs and dungeons visited. */
+  public readonly history: EditorHistory = new EditorHistory(this);
   test: string = "editor test";
   public map: EditorMap;
 
@@ -107,6 +114,9 @@ export class Editor {
   public isSearchingFiles: Ref<boolean> = ref(false);
   private allFilesCache: { [key: string]: string[] } = {};
   // --- End File Search Properties ---
+
+  /** Dungeons, rooms and scenes the dungeonRoom / dungeonScene fields offer. */
+  public dungeonRefs = new DungeonRefIndex(this);
 
   // --- WebP Conversion Settings ---
   public webpAutoConvert: Ref<boolean> = ref(false);
@@ -536,7 +546,11 @@ export class Editor {
     this.setFilteredDungeons("");
   }
 
-  public async setGame(game: string, onLoad: boolean = false): Promise<void> {
+  public setGame(game: string, onLoad: boolean = false): Promise<void> {
+    return this.history.track(() => this.switchGame(game, onLoad));
+  }
+
+  private async switchGame(game: string, onLoad: boolean): Promise<void> {
 
     // `onLoad` is the initial editor boot — skip the prompt then.
     if (!onLoad && !(await this.isProceedUnsavedChanges())) return;
@@ -559,7 +573,11 @@ export class Editor {
 
 
   }
-  public async setMod(mod: string, skipUnsavedPrompt: boolean = false): Promise<void> {
+  public setMod(mod: string, skipUnsavedPrompt: boolean = false): Promise<void> {
+    return this.history.track(() => this.switchMod(mod, skipUnsavedPrompt));
+  }
+
+  private async switchMod(mod: string, skipUnsavedPrompt: boolean): Promise<void> {
     if (!skipUnsavedPrompt && !(await this.isProceedUnsavedChanges())) return;
 
     this.state.selectedMod = mod;
@@ -609,7 +627,11 @@ export class Editor {
 
   }
 
-  public async setDungeon(dungeon: string, skipUnsavedPrompt: boolean = false): Promise<void> {
+  public setDungeon(dungeon: string, skipUnsavedPrompt: boolean = false): Promise<void> {
+    return this.history.track(() => this.switchDungeon(dungeon, skipUnsavedPrompt));
+  }
+
+  private async switchDungeon(dungeon: string, skipUnsavedPrompt: boolean): Promise<void> {
     if (!skipUnsavedPrompt && !(await this.isProceedUnsavedChanges())) return;
     // If the selection hasn't actually changed, do nothing
     this.state.selectedDungeon = dungeon;
@@ -650,7 +672,11 @@ export class Editor {
    * Switch the main tab. `subtab` jumps straight to that subtab instead of
    * restoring the one last used on this tab (the main tab's hover menu passes it).
    */
-  public async setMainTab(tab: string, subtab?: string): Promise<void> {
+  public setMainTab(tab: string, subtab?: string): Promise<void> {
+    return this.history.track(() => this.switchMainTab(tab, subtab));
+  }
+
+  private async switchMainTab(tab: string, subtab?: string): Promise<void> {
 
     if (!(await this.isProceedUnsavedChanges())) {
       return;
@@ -674,7 +700,11 @@ export class Editor {
 
   }
 
-  public async setSecondaryTab(tab: string): Promise<void> {
+  public setSecondaryTab(tab: string): Promise<void> {
+    return this.history.track(() => this.switchSecondaryTab(tab));
+  }
+
+  private async switchSecondaryTab(tab: string): Promise<void> {
 
     if (!(await this.isProceedUnsavedChanges())) {
       console.log("Unsaved changes, aborting");
@@ -784,6 +814,8 @@ export class Editor {
     // selection, which is what the id-vs-folder save block guards against.
     const isStale = () => gen !== this.loadGeneration;
     this.isLoadingActiveObject = true;
+    // A tab opened after rooms or content were saved elsewhere lists them as they are now.
+    this.dungeonRefs.clear();
     try {
     if (this.switchTimeout) {
       clearTimeout(this.switchTimeout);
@@ -1520,7 +1552,7 @@ export class Editor {
     // if dungeon activeSabTab cannot be accessed then open the first subtab
     let mainTab = this.getAllTabs().find(tab => tab.id === this.mainTab);
     let activeSabTab = mainTab?.subtabs.find(subtab => subtab.id === this.secondaryTab);
-    if (activeSabTab?.specificDungeonTypes && !activeSabTab.specificDungeonTypes.includes(this.dungeonConfig.value?.dungeon_type as 'map' | 'screen' | 'text')) {
+    if (activeSabTab?.specificDungeonTypes && !activeSabTab.specificDungeonTypes.includes(this.dungeonConfig.value?.dungeon_type as DungeonType)) {
       this.setSecondaryTab(mainTab?.subtabs[0].id ?? '');
     }
   }
@@ -1691,12 +1723,13 @@ export class Editor {
 
       const manifestPath = `games_files/${gameId}/_core/manifest.json`;
       const manifest = await this.global.readJson(manifestPath) as ManifestObject;
-      const oldDungeonId = manifest.starting_dungeon_id;
+      const start = manifest.starting_room ? parseDungeonRef(manifest.starting_room, 'room') : null;
+      const oldDungeonId = start?.dungeon;
       manifest.id = gameId;
       manifest.name = gameName;
       if (author) manifest.author = author;
       else delete manifest.author;
-      manifest.starting_dungeon_id = dungeonId;
+      if (start?.room) manifest.starting_room = `${dungeonId}.${start.room}`;
       manifest.version = '0.1.0';
       // The template's catalog text and cover would become the new game's landing page.
       delete manifest.description;
@@ -1711,6 +1744,7 @@ export class Editor {
         const config = await this.global.readJson(configPath);
         config.id = dungeonId;
         await this.global.writeJson(configPath, config);
+        await this.renameDungeonRefs(`games_files/${gameId}/_core`, oldDungeonId, dungeonId);
       }
 
       await this.global.createDir(`games_assets/${gameId}/_core`);
@@ -1750,9 +1784,11 @@ export class Editor {
 
       setHideEmpty(gameId, true);
       enableFirstSteps(gameId);
-      this.state.selectedSubTabs['dungeons'] = 'content';
-      await this.setDungeon(dungeonId, true);
-      await this.setMainTab('dungeons');
+      await this.history.track(async () => {
+        this.state.selectedSubTabs['dungeons'] = 'content';
+        await this.setDungeon(dungeonId, true);
+        await this.setMainTab('dungeons');
+      });
       this.global.addNotificationId('game_created');
       return true;
     } catch (error) {
@@ -1760,6 +1796,40 @@ export class Editor {
       this.global.addNotificationId("create_error");
       return false;
     }
+  }
+
+  /**
+   * Point a renamed dungeon's references in a game's data files at its new id: every value written
+   * dungeon_id.room_id or dungeon_id.room_id.scene_id (a starting room, a character's location, a
+   * talk scene), with or without an @slot. The parsed content is rebuilt from the text, so it is skipped.
+   */
+  private async renameDungeonRefs(root: string, oldId: string, newId: string): Promise<void> {
+    const prefix = `${oldId}.`;
+    const isRef = (value: string) => value.startsWith(prefix) && /^[\w-]+(\.[\w~&-]+){1,2}(@[\w-]+)?$/.test(value);
+    const rename = (node: any): boolean => {
+      let changed = false;
+      if (Array.isArray(node) || (node && typeof node === 'object')) {
+        for (const key of Object.keys(node)) {
+          const value = node[key];
+          if (typeof value === 'string' && isRef(value)) {
+            node[key] = newId + value.slice(oldId.length);
+            changed = true;
+          } else if (value && typeof value === 'object' && rename(value)) {
+            changed = true;
+          }
+        }
+      }
+      return changed;
+    };
+    const walk = async (dir: string) => {
+      for (const name of await this.global.listFiles(dir)) {
+        if (!name.endsWith('.json') || name === 'content_parsed.json') continue;
+        const data = await this.global.readJson(`${dir}/${name}`).catch(() => null);
+        if (data && rename(data)) await this.global.writeJson(`${dir}/${name}`, data);
+      }
+      for (const sub of await this.global.listFolders(dir)) await walk(`${dir}/${sub}`);
+    };
+    await walk(root);
   }
 
   /**
@@ -2072,6 +2142,7 @@ export class Editor {
   public clearFileCache(): void {
     console.log("[Editor] Clearing file cache.");
     this.allFilesCache = {};
+    this.dungeonRefs.clear();
   }
 
   /**
@@ -2496,7 +2567,7 @@ export class Editor {
   private getShemaRecord(fieldSchema: Schemable, item: any): Schemable {
     if (fieldSchema.fromFileType === 'custom') {
       let itemType = item.type;
-      // 'number', 'string', 'textarea', 'htmlarea', 'boolean', 'color', 'date', 'image', 'array'
+      // 'number', 'string', 'textarea', 'htmlarea', 'boolean', 'color', 'date', 'image', 'array', 'dungeonRoom', 'dungeonScene'
       switch (itemType) {
         case 'number':
           return { type: 'number', };
@@ -2534,6 +2605,10 @@ export class Editor {
           return { type: 'string[]', };
         case 'range':
           return { type: 'range' };
+        case 'dungeonRoom':
+          return { type: 'dungeonRoom' };
+        case 'dungeonScene':
+          return { type: 'dungeonScene' };
         default:
           console.warn(`[Editor] Unknown item.type '${itemType}' for custom fromFileType. Defaulting to 'string'.`);
           return { type: 'string' };

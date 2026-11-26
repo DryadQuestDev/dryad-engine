@@ -35,7 +35,7 @@ export const RpgAbilityPanel = defineComponent({
       const list = [];
       for (const id in abilities) {
         const ab = abilities[id];
-        if (ab.meta.is_hidden) continue;
+        if (ab.meta.is_hidden || ab.meta.trigger) continue;
         const usable = canUseAbility(charId, id);
         const state = props.battle?.charState?.[charId]?.abilities[id];
         const costs = [];
@@ -79,9 +79,11 @@ export const RpgAbilityPanel = defineComponent({
 
     const useGroups = computed(() => grouped.value.useGroups);
 
+    // A group holding only triggered abilities (meta.trigger) has nothing to cast: no tab for it.
     const availableGroups = computed(() => {
       if (!useGroups.value) return [];
-      return grouped.value.groups;
+      const abilities = props.activeChar?.getAbilities() || {};
+      return grouped.value.groups.filter(g => g.abilityIds.some(id => !abilities[id]?.meta?.trigger));
     });
 
     const displayedAbilities = computed(() => {

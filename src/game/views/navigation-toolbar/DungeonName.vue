@@ -5,9 +5,12 @@ import { Game } from '../../game';
 const game = Game.getInstance();
 const dungeonSystem = game.dungeonSystem;
 
+// A room that has a name of its own is where the player is; the dungeon's name comes first.
 const dungeonName = computed(() => {
   const dungeonId = game.getCurrentDungeonId();
-  return dungeonId ? game.getDungeonName(dungeonId) : '';
+  if (!dungeonId) return '';
+  const roomName = dungeonSystem.currentRoomId.value ? dungeonSystem.currentDungeon.value?.rooms.get(dungeonSystem.currentRoomId.value)?.name : '';
+  return roomName ? `${game.getDungeonName(dungeonId)} · ${roomName}` : game.getDungeonName(dungeonId);
 });
 
 // While the dungeon's art decodes the map is blank, so the name gives way to a spinner.
